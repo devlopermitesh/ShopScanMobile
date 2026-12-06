@@ -1,0 +1,1 @@
+export {StoreScanLogo} from './StoreScanLogo';
