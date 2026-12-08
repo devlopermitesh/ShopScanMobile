@@ -25,6 +25,7 @@ import { ApiError } from '@/api/client/api-error';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
+import { AppText } from '@/components/ui/AppText';
 import { showAppToast } from '@/components/feedback/AppToast';
 import { env } from '@/config/env.config';
 import { getWorkspaceSetupUrl, webConfig } from '@/config/web.config';
@@ -1167,19 +1168,26 @@ describe('App access and navigation', () => {
 
   test('shows read-only QR groups, filters by channel ID, and keeps Links context after the store drill-down', async () => {
     const record = mockLinks();
+    const showsShortLink = () =>
+      renderer.root
+        .findAllByType(AppText)
+        .some(text => text.props.children === record.shortUrl);
+
     await showApp();
     await selectTab('Links');
     await queryUpdates();
-    expect(output()).toContain(record.shortUrl);
+    expect(showsShortLink()).toBe(true);
     expect(output()).toContain('Paused');
     expect(output()).toContain('Demo destination');
     expect(output()).not.toMatch(/Edit link|Create QR|Delete QR/);
     const group = renderer.root.findByType(StoreQrHeading);
     await ReactTestRenderer.act(async () => group.props.onPress());
-    expect(output()).not.toContain(record.shortUrl);
+    expect(renderer.root.findByType(StoreQrHeading).props.expanded).toBe(false);
+    expect(showsShortLink()).toBe(false);
     await ReactTestRenderer.act(async () =>
       renderer.root.findByType(StoreQrHeading).props.onPress(),
     );
+    expect(showsShortLink()).toBe(true);
     const channel = renderer.root
       .findAllByType(FilterChip)
       .find(item => item.props.label === 'Counter card');
