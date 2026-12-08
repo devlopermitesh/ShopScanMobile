@@ -45,6 +45,6 @@ export function useQrCodes(input: string, channelId: string | null) {
       access?.getToken,
     ),
   );
-  const denial = useAnalyticsDenial(access, query.error, channels.error, true);
+  const denial = useAnalyticsDenial(access, query.error, channels.error, false);
   return { ...environment, query, denial, search, isDebouncing };
 }

@@ -3,6 +3,7 @@ import type { ProtectedDenial, VerifiedWorkspace } from '../types/access.types';
 
 type WorkspaceContextValue = {
   workspace: VerifiedWorkspace;
+  signal: AbortSignal;
   getToken: () => Promise<string>;
   reportDenial: (status: ProtectedDenial) => void;
 };

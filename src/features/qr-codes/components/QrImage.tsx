@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
 import { AppButton } from '@/components/ui/AppButton';
@@ -8,7 +8,7 @@ import { radius, spacing } from '@/theme';
 import { useQrPreview } from '../hooks/useQrPreview';
 import type { QrRecord } from '../schemas/qr-codes.schema';
 
-export function QrImage({
+function QrImageContent({
   record,
   size,
   large = false,
@@ -24,7 +24,7 @@ export function QrImage({
     record.id,
     record.shortUrl,
   );
-  const [failedImage, setFailedImage] = useState<string>();
+  const [failedImageAt, setFailedImageAt] = useState<number>();
   const pending =
     enabled &&
     !denial &&
@@ -35,7 +35,12 @@ export function QrImage({
 
   if (pending)
     return <Skeleton width={size} height={size} cornerRadius={radius.md} />;
-  if (denial || query.isError || !query.data || query.data === failedImage) {
+  if (
+    denial ||
+    query.isError ||
+    !query.data ||
+    query.dataUpdatedAt === failedImageAt
+  ) {
     return (
       <View
         style={[
@@ -52,7 +57,7 @@ export function QrImage({
             label="Retry QR preview"
             variant="ghost"
             onPress={() => {
-              setFailedImage(undefined);
+              setFailedImageAt(undefined);
               return query.refetch({ cancelRefetch: false });
             }}
           />
@@ -81,12 +86,14 @@ export function QrImage({
         resizeMode="contain"
         resizeMethod="resize"
         fadeDuration={0}
-        onError={() => setFailedImage(png)}
+        onError={() => setFailedImageAt(query.dataUpdatedAt)}
         style={styles.image}
       />
     </View>
   );
 }
+
+export const QrImage = memo(QrImageContent);
 
 const styles = StyleSheet.create({
   frame: {

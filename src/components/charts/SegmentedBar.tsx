@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useAppTheme } from '@/providers/ThemeProvider';
 import { radius } from '@/theme';
@@ -19,7 +19,10 @@ export function SegmentedBar({
   const {
     theme: { colors },
   } = useAppTheme();
-  const { entries, parts, hasValues } = distributionData(data);
+  const { entries, parts, hasValues } = useMemo(
+    () => distributionData(data),
+    [data],
+  );
   const legend = entries.map(item => ({
     ...item,
     valueLabel: chartValueLabel(item.value, formatValue),

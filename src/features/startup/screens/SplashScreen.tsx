@@ -66,19 +66,25 @@ export function SplashScreen({onComplete}: SplashScreenProps) {
         logoOpacity.setValue(1);
         brandOpacity.setValue(1);
         brandTranslateY.setValue(0);
+        let fade: Animated.CompositeAnimation | undefined;
         const timer = setTimeout(() => {
-          Animated.timing(screenOpacity, {
+          if (!isMounted) return;
+          fade = Animated.timing(screenOpacity, {
             toValue: 0,
             duration: 220,
             easing: Easing.out(Easing.quad),
             useNativeDriver: true,
-          }).start(({finished}) => {
+          });
+          fade.start(({finished}) => {
             if (finished && isMounted) {
               complete();
             }
           });
         }, 700);
-        return () => clearTimeout(timer);
+        return () => {
+          clearTimeout(timer);
+          fade?.stop();
+        };
       }
 
       const sequence = Animated.sequence([

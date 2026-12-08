@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { matchFont } from '@shopify/react-native-skia';
 import { Area, Bar, CartesianChart, Line, Scatter } from 'victory-native';
@@ -49,37 +49,52 @@ export function CartesianPlot({
     item => item.id === selectedPointId,
   );
   const compact = kind === 'sparkline';
-  const font = compact
-    ? undefined
-    : matchFont({ fontSize: textVariants.caption.fontSize * fontScale });
-  const plottedSeries = series.map(
-    (item, index): typeof item & { key: SeriesKey } => ({
-      ...item,
-      key: `series${index}`,
-    }),
+  const font = useMemo(
+    () =>
+      compact
+        ? undefined
+        : matchFont({ fontSize: textVariants.caption.fontSize * fontScale }),
+    [compact, fontScale],
   );
-  const rows = categories.map(({ id }, position) => {
-    const item: PlotDatum = { position };
-    for (const entry of plottedSeries) {
-      item[entry.key] = finiteValue(
-        Object.hasOwn(entry.values, id) ? entry.values[id] : null,
-      );
-    }
-    return item;
-  });
-  const domain = chartDomain(
-    rows.flatMap(row => plottedSeries.map(entry => row[entry.key] ?? null)),
-  );
-  const seriesStats = plottedSeries.map(entry => {
-    const values = rows.flatMap(row => {
-      const value = row[entry.key];
-      return value == null ? [] : [value];
+  const { plottedSeries, rows, domain, yKeys } = useMemo(() => {
+    const keyedSeries = series.map(
+      (item, index): typeof item & { key: SeriesKey } => ({
+        ...item,
+        key: `series${index}`,
+      }),
+    );
+    const alignedRows = categories.map(({ id }, position) => {
+      const item: PlotDatum = { position };
+      for (const entry of keyedSeries) {
+        item[entry.key] = finiteValue(
+          Object.hasOwn(entry.values, id) ? entry.values[id] : null,
+        );
+      }
+      return item;
     });
-    const valueLabel = values.length
-      ? `Latest available ${formatValue(values[values.length - 1])}`
-      : 'Unavailable';
-    return { ...entry, values, valueLabel };
-  });
+    return {
+      plottedSeries: keyedSeries,
+      rows: alignedRows,
+      domain: chartDomain(
+        alignedRows.flatMap(row =>
+          keyedSeries.map(entry => row[entry.key] ?? null),
+        ),
+      ),
+      yKeys: keyedSeries.map(entry => entry.key),
+    };
+  }, [categories, series]);
+  const seriesStats = useMemo(() => {
+    return plottedSeries.map(entry => {
+      const values = rows.flatMap(row => {
+        const value = row[entry.key];
+        return value == null ? [] : [value];
+      });
+      const valueLabel = values.length
+        ? `Latest available ${formatValue(values[values.length - 1])}`
+        : 'Unavailable';
+      return { ...entry, values, valueLabel };
+    });
+  }, [rows, plottedSeries, formatValue]);
   const summary =
     accessibilitySummary ??
     [
@@ -180,7 +195,7 @@ export function CartesianPlot({
             onChartBoundsChange={next => {
               bounds.current = next;
             }}
-            yKeys={plottedSeries.map(entry => entry.key)}
+            yKeys={yKeys}
             padding={
               compact
                 ? spacing.xs
@@ -315,14 +330,21 @@ export function SingleSeriesPlot({
   const {
     theme: { colors },
   } = useAppTheme();
-  const series: ChartSeries = {
-    id: 'value',
-    label: seriesLabel ?? props.label,
-    color: color ?? colors.primary,
-    values: Object.fromEntries(data.map(point => [point.id, point.value])),
-  };
+  const label = seriesLabel ?? props.label;
+  const seriesColor = color ?? colors.primary;
+  const series = useMemo<ChartSeries[]>(
+    () => [
+      {
+        id: 'value',
+        label,
+        color: seriesColor,
+        values: Object.fromEntries(data.map(point => [point.id, point.value])),
+      },
+    ],
+    [data, label, seriesColor],
+  );
   return (
-    <CartesianPlot {...props} kind={kind} categories={data} series={[series]} />
+    <CartesianPlot {...props} kind={kind} categories={data} series={series} />
   );
 }
 

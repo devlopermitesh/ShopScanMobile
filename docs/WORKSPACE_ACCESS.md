@@ -15,8 +15,10 @@ The API validates the active organization against its own current membership loo
 
 `PENDING` indicates a pending checkout or subscription confirmation in ShopScan. A Razorpay event or the browser returning to the app has no effect on access until `/me` reports an entitlement. A generic `UNAUTHORIZED` response cannot tell missing and inactive organizations apart, so the app uses a successful Clerk membership lookup for the setup screen.
 
-TanStack Query uses `['workspace', userId, 'me']` with zero stale time, in-memory cache, and a fresh token per request. Temporary HTTP server and transport failures can retry twice. Confirmed permission or billing denials resolve without retry. The same verification runs after auth, on session restoration, on foregrounding with an existing session, and on **Check access again**. Organization activation precedes the query. Sign-out and session changes cancel protected requests and remove the workspace cache. No query data is persisted.
+TanStack Query uses `['workspace', userId, 'me']` with zero stale time, in-memory cache, and a fresh token per request. Temporary HTTP server and transport failures can retry twice. Confirmed permission or billing denials resolve without retry. The same verification runs after auth, on session restoration, on foregrounding or reconnecting with an existing session, and on **Check access again**. Organization activation precedes the query. Sign-out and session changes cancel protected requests and remove the workspace cache. No query data is persisted.
 
 See the [backend API reference](BACKEND_API_REFERENCE.md) and [browser handoff](WEB_SETUP_HANDOFF.md).
 
 M12 uses the existing verified `/me` result for the current company and subscription information. The same in-memory workspace snapshot makes display fields available to Settings and keeps `hasAccess` separate from the subscription lifecycle label. Report export requires `reports:export` and effective entitlement. A 403 from that report-only endpoint remains a Settings feature denial, while 401 or 402 goes through M4 revalidation. [Account data contract](ACCOUNT_WORKSPACE_DATA_MAPPING.md)
+
+Permission or workspace identity changes clear the previous cache before reopening the app. [Session and cache lifecycle](SESSION_AND_CACHE_LIFECYCLE.md)

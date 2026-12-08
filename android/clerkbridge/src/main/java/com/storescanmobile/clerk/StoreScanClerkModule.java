@@ -41,6 +41,7 @@ public final class StoreScanClerkModule extends ReactContextBaseJavaModule {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CoroutineScope scope = CoroutineScopeKt.MainScope();
     private String lastSessionId;
+    private String lastOrganizationId;
 
     StoreScanClerkModule(ReactApplicationContext context) {
         super(context);
@@ -48,11 +49,16 @@ public final class StoreScanClerkModule extends ReactContextBaseJavaModule {
         FlowKt.launchIn(FlowKt.onEach(clerk.getSessionFlow(), (session, continuation) -> {
             String next = session != null && session.getStatus() == Session.SessionStatus.ACTIVE
                     ? session.getId() : null;
-            if (!Objects.equals(lastSessionId, next)) {
+            String organizationId = next == null ? null : session.getLastActiveOrganizationId();
+            if (!Objects.equals(lastSessionId, next) || !Objects.equals(lastOrganizationId, organizationId)) {
                 lastSessionId = next;
+                lastOrganizationId = organizationId;
                 if (context.hasActiveReactInstance()) {
+                    WritableMap identity = Arguments.createMap();
+                    identity.putString("sessionId", next);
+                    identity.putString("organizationId", organizationId);
                     context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
-                            .emit(SESSION_EVENT, next);
+                            .emit(SESSION_EVENT, identity);
                 }
             }
             return Unit.INSTANCE;

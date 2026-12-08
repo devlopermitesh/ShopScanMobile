@@ -1,5 +1,6 @@
 import {QueryClient} from '@tanstack/react-query';
 import {queryConfig} from '@/config';
+import {retryTemporaryRequest} from './retry-temporary-request';
 
 export function createAppQueryClient(): QueryClient {
   return new QueryClient({
@@ -7,7 +8,7 @@ export function createAppQueryClient(): QueryClient {
       queries: {
         staleTime: queryConfig.staleTimeMs,
         gcTime: queryConfig.gcTimeMs,
-        retry: queryConfig.retry,
+        retry: retryTemporaryRequest,
         refetchOnReconnect: queryConfig.refetchOnReconnect,
         refetchOnWindowFocus: queryConfig.refetchOnWindowFocus,
       },

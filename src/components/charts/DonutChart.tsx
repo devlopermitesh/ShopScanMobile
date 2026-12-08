@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pie, PolarChart } from 'victory-native';
 import { AppText } from '../ui/AppText';
@@ -17,7 +17,10 @@ export function DonutChart({
   centerLabel,
   formatSliceValue,
 }: DistributionChartProps) {
-  const { entries, parts, hasValues } = distributionData(data);
+  const { entries, parts, hasValues } = useMemo(
+    () => distributionData(data),
+    [data],
+  );
   const total = entries.reduce((sum, item) => sum + (item.value ?? 0), 0);
   const legend = entries.map(item => ({
     ...item,

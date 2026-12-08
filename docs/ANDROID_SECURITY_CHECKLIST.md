@@ -1,0 +1,13 @@
+# Android security checklist
+
+| Area | Source review | Owner acceptance |
+| --- | --- | --- |
+| Manifest | App declares INTERNET and exports the launcher activity. NetInfo and the installed Clerk AAR contribute network-state support. Clerk AAR also declares biometric permission. The app adds no broad storage permission or FileProvider. | Review merged debug/release permissions and all transitive manifest entries. |
+| Hosted callback | Clerk AAR 1.5.1 exports its SSO receiver on `clerk://${applicationId}.callback` and `clerk://${applicationId}.oauth`. Its manager activity is private. The AAR's shared-session provider is disabled in its manifest. StoreScan passes its package-specific callback to the SDK. | Confirm the Clerk dashboard, release package and merged activity filters. Verify genuine completion, cancellation, repeated callbacks and unmatched links. |
+| JS network | Installed RN Gradle plugin uses cleartext for debug variants and disables it for release. The app uses HTTPS endpoints, system trust and hostname verification. RN networking blocks redirects and disk caching. | Verify the merged release cleartext setting, normal TLS requests and the refusal of redirects with a controlled owner test backend. |
+| Native file network | The HTTPS bridge requires an allowed QR/report path and media type, disables redirects/caching and bounds body reads. | Confirm malformed, unauthorized, slow and redirected responses fail before publication. |
+| Backup | Legacy cloud backup stays disabled. Android 12+ rules exclude app-private and device-protected files, databases and preferences from device transfer. SDK credentials remain SDK-owned. | Confirm rules in the merged artifact and verify representative device transfer cannot restore a StoreScan session. [Android backup rules](https://developer.android.com/identity/data/autobackup) |
+| File writes | Android 10+ writes pending MediaStore rows to Downloads / StoreScan and publishes complete files. Cancellation deletes incomplete rows. Managed app backups and user exports have separate ownership. | Verify Android 10+ save, cancellation during a write, low storage, older Android fallback and exported-file survival after sign-out. |
+| Build variants | Release no longer selects the checked-in debug signing configuration. Component Preview stays out of the shipped navigation graph. | Confirm production certificate, non-debuggable merged manifest, no dev menu and approved production build configuration. |
+
+The Java-only bridge is retained for the installed Clerk SDK and existing Kotlin compatibility. No Android SDK, AGP, NDK or React Native version changed. Merged manifests and native behavior await owner verification.

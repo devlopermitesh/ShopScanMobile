@@ -6,18 +6,18 @@ export function useAnalyticsDenial(
   access: ReturnType<typeof useVerifiedWorkspace>,
   analyticsError: Error | null,
   channelsError: Error | null,
-  channelPermissionRequired = false,
+  requiresAnalyticsPermission = true,
 ) {
   const status =
     analyticsError instanceof ApiError ? analyticsError.status : undefined;
   const channelStatus =
     channelsError instanceof ApiError ? channelsError.status : undefined;
   const denial =
-    status === 401 || status === 402 || status === 403
+    status === 401 ||
+    status === 402 ||
+    (status === 403 && requiresAnalyticsPermission)
       ? status
-      : channelStatus === 401 ||
-        channelStatus === 402 ||
-        (channelStatus === 403 && channelPermissionRequired)
+      : channelStatus === 401 || channelStatus === 402
       ? channelStatus
       : undefined;
 

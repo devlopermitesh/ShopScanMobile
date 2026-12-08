@@ -39,6 +39,7 @@ StoreScanMobile is the React Native (Community CLI) mobile companion for the Sto
 - Do not duplicate `/api/v1` in endpoint paths.
 - Backend error contract: `{ error: { code, message, requestId } }`.
 - Use `docs/SHOPSCAN_BACKEND_API.md` as backend reference; do not invent endpoints/schemas.
+- Preserve the verified workspace cancellation scope, explicit HTTPS production API configuration, and credential-free external handoffs. Follow `docs/SECURITY_ARCHITECTURE.md` and `docs/SESSION_AND_CACHE_LIFECYCLE.md`.
 
 ## Code conventions
 - TypeScript strict; avoid `any` and unsafe assertions.
@@ -49,6 +50,8 @@ StoreScanMobile is the React Native (Community CLI) mobile companion for the Sto
 ## Verification
 - The project owner runs the application, builds Android, and executes test suites. Agents may run `npm run typecheck`, `npm run lint` and `git diff --check` after inspecting script bodies.
 - Agents may write tests. Do not execute Jest or other automated test suites, start or restart Metro, generate Metro bundles, run Gradle or ADB, generate APK/AAB files, launch an emulator, install on a device, or perform live backend, QR redirect or other runtime verification unless the project owner explicitly changes this policy.
+- Agents may implement CI and release workflows and statically inspect their configuration. The owner performs dependency installation, builds, test execution, workflow dispatch, Google Play operations and release-secret setup. Do not run Fastlane lanes, trigger workflows, push release changes or read private credential files.
+- Keep the upload keystore and Play service account local-only. CI signs one AAB on `main` and preserves it for optional Internal Testing deployment through the separately protected environment. Follow `docs/CI_CD_ARCHITECTURE.md` and `docs/RELEASE_SIGNING.md`.
 
 ## UI development
 - Check `docs/COMPONENT_CATALOG.md` and `src/components/` before creating a shared component. Compose UI, layout, analytics, chart, feedback and overlay primitives before adding another variant or abstraction.

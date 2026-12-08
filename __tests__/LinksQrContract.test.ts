@@ -309,7 +309,7 @@ test('cancels an image download through the native bridge', async () => {
   const work = getQrImage(row.id, 'png', getToken, controller.signal);
   await started;
   controller.abort();
-  await expect(work).rejects.toMatchObject({ code: 'TIMEOUT' });
+  await expect(work).rejects.toMatchObject({ code: 'CANCELLED' });
   expect(files.cancelFetch).toHaveBeenCalledWith('image-request');
 });
 

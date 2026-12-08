@@ -81,3 +81,7 @@ shared layers must not import feature internals
 - Do not log secrets/tokens/PII.
 - Keep tenant/permission/subscription enforcement on backend.
 - Validate external API payloads with Zod before trusting in UI/business logic.
+
+## M13 references
+
+See the [M13 audit](M13_AUDIT_REPORT.md), [session and cache lifecycle](SESSION_AND_CACHE_LIFECYCLE.md) and [production readiness checklist](PRODUCTION_READINESS_CHECKLIST.md).

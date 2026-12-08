@@ -32,7 +32,23 @@ export const clerkAuth: AuthService = {
       native &&
       new NativeEventEmitter(native).addListener(
         'StoreScanClerkSessionChanged',
-        sessionId => listener(typeof sessionId === 'string' ? sessionId : null),
+        (identity: unknown) => {
+          if (
+            !identity ||
+            typeof identity !== 'object' ||
+            !('sessionId' in identity) ||
+            !('organizationId' in identity)
+          ) {
+            listener(typeof identity === 'string' ? identity : null);
+            return;
+          }
+          listener(
+            typeof identity.sessionId === 'string' ? identity.sessionId : null,
+            typeof identity.organizationId === 'string'
+              ? identity.organizationId
+              : null,
+          );
+        },
       );
     return () => subscription?.remove();
   },

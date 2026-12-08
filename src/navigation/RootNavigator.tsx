@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { LoadingState } from '@/components/feedback/LoadingState';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
@@ -33,6 +33,17 @@ export function RootNavigator() {
     reportDenial,
   } = useAppAccess();
   const { state, sessionId } = access;
+  const workspaceContext = useMemo(() => {
+    if (access.state !== 'authenticated') return null;
+    const { workspace, signal } = access;
+    return {
+      workspace,
+      signal,
+      getToken: () => getToken(workspace),
+      reportDenial: (status: Parameters<typeof reportDenial>[1]) =>
+        reportDenial(workspace, status),
+    };
+  }, [access, getToken, reportDenial]);
 
   let screen: React.ReactElement;
   switch (state) {
@@ -73,13 +84,7 @@ export function RootNavigator() {
       screen = (
         <Stack.Screen name={ROUTES.MainTabs} navigationKey={sessionId}>
           {() => (
-            <VerifiedWorkspaceContext.Provider
-              value={{
-                workspace: access.workspace,
-                getToken: () => getToken(access.workspace),
-                reportDenial: status => reportDenial(access.workspace, status),
-              }}
-            >
+            <VerifiedWorkspaceContext.Provider value={workspaceContext}>
               <MainTabNavigator onSignOut={signOut} />
             </VerifiedWorkspaceContext.Provider>
           )}

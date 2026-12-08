@@ -31,5 +31,7 @@ export interface AuthService {
   ): Promise<void>;
   getFreshToken(sessionId: string, organizationId: string): Promise<string>;
   signOut(): Promise<void>;
-  subscribe(onChange: (sessionId: string | null) => void): () => void;
+  subscribe(
+    onChange: (sessionId: string | null, organizationId?: string | null) => void,
+  ): () => void;
 }

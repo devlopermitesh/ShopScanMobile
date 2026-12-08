@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Share } from 'react-native';
 import { ApiError } from '@/api/client/api-error';
 import { showAppToast } from '@/components/feedback/AppToast';
@@ -10,7 +10,7 @@ import { qrContentTypes, qrFilename, qrSafeWebUrl } from '../utils/qr-assets';
 
 export type QrActions = ReturnType<typeof useQrActions>;
 
-type Export = { id: string; controller: AbortController };
+type Export = { cancel: () => void };
 
 export async function copyVerifiedLink(url: string) {
   const safe = qrSafeWebUrl(url);
@@ -32,120 +32,132 @@ export function useQrActions(allowed: boolean, online: boolean) {
   const operation = useRef<Export | null>(null);
   const [savingQr, setSavingQr] = useState<string>();
 
-  const cancel = () => {
-    const job = operation.current;
-    if (!job) return;
-    job.controller.abort();
-    files?.cancelSave(job.id);
-  };
+  const cancel = useCallback(() => operation.current?.cancel(), []);
+  const scope = access?.signal;
 
   useEffect(() => {
     visible.current = allowed;
     return () => {
       visible.current = false;
-      const job = operation.current;
-      if (job) {
-        job.controller.abort();
-        files?.cancelSave(job.id);
-      }
+      cancel();
     };
-  }, [allowed, files]);
+  }, [allowed, cancel, scope]);
 
-  const copy = async (kind: 'short' | 'destination', url: string) => {
-    if (!allowed) return;
-    try {
-      await copyVerifiedLink(url);
-      if (visible.current)
+  const copy = useCallback(
+    async (kind: 'short' | 'destination', url: string) => {
+      if (!allowed || !scope || scope.aborted) return;
+      try {
+        await copyVerifiedLink(url);
+        if (visible.current && !scope.aborted)
+          showAppToast({
+            title:
+              kind === 'short'
+                ? 'Short link copied.'
+                : 'Destination URL copied.',
+            tone: 'success',
+          });
+      } catch {
+        if (visible.current && !scope.aborted)
+          showAppToast({ title: 'Unable to copy the link.', tone: 'error' });
+      }
+    },
+    [allowed, scope],
+  );
+
+  const share = useCallback(
+    async (url: string) => {
+      if (!allowed || !scope || scope.aborted) return;
+      try {
+        await shareVerifiedLink(url);
+      } catch {
+        if (visible.current && !scope.aborted)
+          showAppToast({
+            title: 'Unable to open the share sheet.',
+            tone: 'error',
+          });
+      }
+    },
+    [allowed, scope],
+  );
+
+  const save = useCallback(
+    async (record: QrRecord, format: QrFormat) => {
+      if (
+        operation.current ||
+        !allowed ||
+        !online ||
+        !access ||
+        access.signal.aborted ||
+        !files?.canSaveFiles ||
+        !qrSafeWebUrl(record.shortUrl)
+      )
+        return false;
+      const id = nativeFileRequestId();
+      const controller = new AbortController();
+      const abort = () => {
+        if (controller.signal.aborted) return;
+        controller.abort();
+        files.cancelSave(id);
+      };
+      access.signal.addEventListener('abort', abort, { once: true });
+      operation.current = { cancel: abort };
+      setSavingQr(record.id);
+      try {
+        const body = await getQrImage(
+          record.id,
+          format,
+          access.getToken,
+          controller.signal,
+        );
+        if (controller.signal.aborted || !visible.current) return false;
+        await files.saveFile(
+          id,
+          qrFilename(record.storeName, record.channelName, format),
+          qrContentTypes[format],
+          body,
+        );
+        if (controller.signal.aborted || !visible.current) return false;
         showAppToast({
-          title:
-            kind === 'short' ? 'Short link copied.' : 'Destination URL copied.',
+          title: 'QR code saved.',
+          message: 'Downloads · StoreScan',
           tone: 'success',
         });
-    } catch {
-      if (visible.current)
-        showAppToast({ title: 'Unable to copy the link.', tone: 'error' });
-    }
-  };
-
-  const share = async (url: string) => {
-    if (!allowed) return;
-    try {
-      await shareVerifiedLink(url);
-    } catch {
-      if (visible.current)
-        showAppToast({
-          title: 'Unable to open the share sheet.',
-          tone: 'error',
-        });
-    }
-  };
-
-  const save = async (record: QrRecord, format: QrFormat) => {
-    if (
-      operation.current ||
-      !allowed ||
-      !online ||
-      !access ||
-      !files?.canSaveFiles ||
-      !qrSafeWebUrl(record.shortUrl)
-    )
-      return false;
-    const job = {
-      id: nativeFileRequestId(),
-      controller: new AbortController(),
-    };
-    operation.current = job;
-    setSavingQr(record.id);
-    try {
-      const body = await getQrImage(
-        record.id,
-        format,
-        access.getToken,
-        job.controller.signal,
-      );
-      if (job.controller.signal.aborted || !visible.current) return false;
-      await files.saveFile(
-        job.id,
-        qrFilename(record.storeName, record.channelName, format),
-        qrContentTypes[format],
-        body,
-      );
-      if (job.controller.signal.aborted || !visible.current) return false;
-      showAppToast({
-        title: 'QR code saved.',
-        message: 'Downloads · StoreScan',
-        tone: 'success',
-      });
-      return true;
-    } catch (error) {
-      if (!visible.current || job.controller.signal.aborted) return false;
-      const status = error instanceof ApiError ? error.status : undefined;
-      if (status === 401 || status === 402 || status === 403) {
-        access.reportDenial(status);
-      } else {
-        showAppToast({
-          title:
-            status === 404
-              ? 'QR code unavailable.'
-              : 'Unable to save the QR code.',
-          tone: 'error',
-        });
+        return true;
+      } catch (error) {
+        if (!visible.current || controller.signal.aborted) return false;
+        const status = error instanceof ApiError ? error.status : undefined;
+        if (status === 401 || status === 402) {
+          access.reportDenial(status);
+        } else {
+          showAppToast({
+            title:
+              status === 403 || status === 404
+                ? 'QR code unavailable.'
+                : 'Unable to save the QR code.',
+            tone: 'error',
+          });
+        }
+        return false;
+      } finally {
+        access.signal.removeEventListener('abort', abort);
+        operation.current = null;
+        if (visible.current) setSavingQr(undefined);
       }
-      return false;
-    } finally {
-      operation.current = null;
-      if (visible.current) setSavingQr(undefined);
-    }
-  };
+    },
+    [access, allowed, files, online],
+  );
 
-  return {
-    copy,
-    share,
-    save,
-    cancel,
-    savingQr,
-    canCopy: !!files && allowed,
-    canExport: !!files?.canSaveFiles && allowed,
-    online,
-  };
+  return useMemo(
+    () => ({
+      copy,
+      share,
+      save,
+      cancel,
+      savingQr,
+      canCopy: !!files && allowed,
+      canExport: !!files?.canSaveFiles && allowed,
+      online,
+    }),
+    [copy, share, save, cancel, savingQr, files, allowed, online],
+  );
 }

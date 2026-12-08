@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client/api-error';
+import { requestCancelled } from '@/api/client/request-lifetime';
 import type {
   AuthService,
   AuthSession,
@@ -17,7 +18,7 @@ export async function resolveWorkspace(
 ): Promise<WorkspaceAccess> {
   const ensureChecking = () => {
     if (accessSignal.aborted) {
-      throw new Error('Workspace check was cancelled');
+      throw requestCancelled();
     }
   };
   ensureChecking();
@@ -46,7 +47,10 @@ export async function resolveWorkspace(
     refetchType: 'none',
   });
   ensureChecking();
-
+  const cancelQuery = () => {
+    client.cancelQueries({ queryKey, exact: true });
+  };
+  accessSignal.addEventListener('abort', cancelQuery, { once: true });
   try {
     const workspace = await client.fetchQuery({
       queryKey,
@@ -60,6 +64,7 @@ export async function resolveWorkspace(
       networkMode: 'always',
       retry: retryTemporaryRequest,
     });
+    ensureChecking();
     if (!workspace.permissions.includes('reports:read')) {
       return { state: 'permission_denied', sessionId };
     }
@@ -92,6 +97,7 @@ export async function resolveWorkspace(
       canManageBilling: workspace.permissions.includes('billing:manage'),
     };
   } catch (error) {
+    ensureChecking();
     if (error instanceof ApiError) {
       if (error.status === 403) {
         return { state: 'permission_denied', sessionId };
@@ -101,5 +107,7 @@ export async function resolveWorkspace(
       }
     }
     throw error;
+  } finally {
+    accessSignal.removeEventListener('abort', cancelQuery);
   }
 }

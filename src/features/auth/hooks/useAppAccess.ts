@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { useQueryClient } from '@tanstack/react-query';
+import NetInfo from '@react-native-community/netinfo';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
+import {
+  requestCancelled,
+  withRequestDeadline,
+} from '@/api/client/request-lifetime';
+import { apiConfig } from '@/config/api.config';
 import { resolveWorkspace } from '@/features/workspace/hooks/resolve-workspace';
 import type {
   ProtectedDenial,
@@ -11,14 +17,44 @@ import { useFiltersStore } from '@/store/filters.store';
 import { clerkAuth } from '../services/clerk-auth';
 import type { AuthMode, AuthService } from '../types/auth.types';
 
+type OpenAccess = Extract<WorkspaceAccess, { state: 'authenticated' }>;
+type AppAccess =
+  | Exclude<WorkspaceAccess, OpenAccess>
+  | (OpenAccess & { signal: AbortSignal });
+
+type WorkspaceScope = {
+  workspace: VerifiedWorkspace;
+  controller: AbortController;
+  tokenFlight?: Promise<string>;
+};
+
+const protectedQueries = { queryKey: ['workspace'] };
+const pendingSignOut = new WeakSet<AuthService>();
+
+function workspaceChanged(
+  previous: VerifiedWorkspace,
+  next: VerifiedWorkspace,
+) {
+  return (
+    previous.userId !== next.userId ||
+    previous.companyId !== next.companyId ||
+    previous.organizationId !== next.organizationId ||
+    previous.timezone !== next.timezone ||
+    previous.permissions.length !== next.permissions.length ||
+    previous.permissions.some(
+      permission => !next.permissions.includes(permission),
+    )
+  );
+}
+
 export function useAppAccess(auth: AuthService = clerkAuth) {
   const client = useQueryClient();
-  const [access, setAccess] = useState<WorkspaceAccess>({
-    state: 'initializing',
-  });
+  const [access, setAccess] = useState<AppAccess>(() => ({
+    state: pendingSignOut.has(auth) ? 'recoverable_error' : 'initializing',
+  }));
   const [authError, setAuthError] = useState(false);
-  const [logoutFailed, setLogoutFailed] = useState(false);
-  const verified = useRef<VerifiedWorkspace | null>(null);
+  const [logoutFailed, setLogoutFailed] = useState(() => pendingSignOut.has(auth));
+  const verified = useRef<WorkspaceScope | null>(null);
   const lastWorkspace = useRef<VerifiedWorkspace | null>(null);
   const currentSession = useRef<string | null>(null);
   const operation = useRef<
@@ -27,20 +63,25 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
   const epoch = useRef(0);
   const accessCheck = useRef<AbortController | null>(null);
   const mounted = useRef(false);
-  const signedOutLocally = useRef(false);
 
-  const clearProtectedData = useCallback(async () => {
+  const closeScope = useCallback(() => {
+    const scope = verified.current;
     verified.current = null;
+    scope?.controller.abort();
+  }, []);
+
+  const clearProtectedData = useCallback(() => {
+    closeScope();
     lastWorkspace.current = null;
     useFiltersStore.getState().resetFilters();
-    const filters = { queryKey: ['workspace'] };
-    await client.cancelQueries(filters);
-    client.removeQueries(filters);
-  }, [client]);
+    const cancellation = client.cancelQueries(protectedQueries);
+    client.removeQueries(protectedQueries);
+    return cancellation;
+  }, [client, closeScope]);
 
   const checkAccess = useCallback(
     async (denial?: ProtectedDenial) => {
-      if (operation.current || signedOutLocally.current) {
+      if (operation.current || pendingSignOut.has(auth)) {
         return;
       }
       operation.current = 'checking';
@@ -48,19 +89,23 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
       const check = new AbortController();
       accessCheck.current = check;
       const isCurrent = () => mounted.current && started === epoch.current;
-      verified.current = null;
+      closeScope();
       try {
         setAccess({ state: 'checking_workspace' });
         const previousSession = currentSession.current;
-        if (denial) {
-          await clearProtectedData();
-        }
+        if (denial) await clearProtectedData();
+        else await client.cancelQueries(protectedQueries);
+        if (!isCurrent()) return;
         const restored = await auth.restore();
         if (!isCurrent()) {
           return;
         }
         if (restored && !previousSession) {
           currentSession.current = restored.id;
+        }
+        if (restored && !onlineManager.isOnline()) {
+          setAccess({ state: 'recoverable_error', sessionId: restored.id });
+          return;
         }
         const session = restored && (await auth.refreshSession());
         if (!isCurrent()) {
@@ -90,8 +135,7 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
         if (
           prior &&
           (next.state !== 'authenticated' ||
-            prior.companyId !== next.workspace.companyId ||
-            prior.organizationId !== next.workspace.organizationId)
+            workspaceChanged(prior, next.workspace))
         ) {
           await clearProtectedData();
         }
@@ -113,8 +157,11 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
             });
             return;
           }
-          verified.current = next.workspace;
+          const controller = new AbortController();
+          verified.current = { workspace: next.workspace, controller };
           lastWorkspace.current = next.workspace;
+          setAccess({ ...next, signal: controller.signal });
+          return;
         }
         setAccess(next);
       } catch {
@@ -131,7 +178,7 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
         }
       }
     },
-    [auth, clearProtectedData, client],
+    [auth, clearProtectedData, client, closeScope],
   );
 
   useEffect(() => {
@@ -149,13 +196,22 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
       }
       previous = next;
     });
-    const unsubscribe = auth.subscribe(sessionId => {
-      if (operation.current === 'authenticating' || signedOutLocally.current) {
+    const unsubscribeNetwork = NetInfo.addEventListener(state => {
+      const online =
+        state.isConnected !== false && state.isInternetReachable !== false;
+      if (online && !onlineManager.isOnline() && currentSession.current) {
+        checkAccess();
+      }
+      onlineManager.setOnline(online);
+    });
+    const unsubscribe = auth.subscribe((sessionId, organizationId) => {
+      if (operation.current === 'authenticating' || pendingSignOut.has(auth)) {
         return;
       }
       if (currentSession.current && sessionId !== currentSession.current) {
         const changed = ++epoch.current;
         accessCheck.current?.abort();
+        operation.current = 'checking';
         currentSession.current = null;
         setAccess({ state: 'checking_workspace' });
         const pending = clearProtectedData();
@@ -166,6 +222,17 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
           }
         });
       }
+      if (sessionId && !currentSession.current && !operation.current) {
+        checkAccess();
+      }
+      const currentWorkspace = verified.current?.workspace;
+      if (
+        currentWorkspace &&
+        organizationId !== undefined &&
+        organizationId !== currentWorkspace.organizationId
+      ) {
+        checkAccess();
+      }
     });
     return () => {
       mounted.current = false;
@@ -173,6 +240,7 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
       accessCheck.current?.abort();
       operation.current = null;
       appStateSubscription.remove();
+      unsubscribeNetwork();
       unsubscribe();
       clearProtectedData();
     };
@@ -197,7 +265,6 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
       if (mounted.current && started === epoch.current) {
         operation.current = null;
         if (signedIn) {
-          signedOutLocally.current = false;
           await checkAccess();
         } else {
           setAccess({ state: 'unauthenticated' });
@@ -210,7 +277,7 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
     if (operation.current === 'signing_out') {
       return;
     }
-    signedOutLocally.current = true;
+    pendingSignOut.add(auth);
     const started = ++epoch.current;
     accessCheck.current?.abort();
     operation.current = 'signing_out';
@@ -219,10 +286,10 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
     try {
       await clearProtectedData();
       await auth.signOut();
+      pendingSignOut.delete(auth);
       if (mounted.current && started === epoch.current) {
         currentSession.current = null;
         setAuthError(false);
-        signedOutLocally.current = false;
         setAccess({ state: 'unauthenticated' });
       }
     } catch {
@@ -237,28 +304,35 @@ export function useAppAccess(auth: AuthService = clerkAuth) {
     }
   };
 
-  const getToken = async (workspace: VerifiedWorkspace) => {
-    if (verified.current !== workspace) {
-      throw new Error('Workspace session changed');
-    }
-    const token = await auth.getFreshToken(
-      workspace.sessionId,
-      workspace.organizationId,
-    );
-    if (verified.current !== workspace) {
-      throw new Error('Workspace session changed');
-    }
-    return token;
-  };
+  const getToken = useCallback(
+    async (workspace: VerifiedWorkspace) => {
+      const scope = verified.current;
+      if (scope?.workspace !== workspace) throw requestCancelled();
+      const pending =
+        scope.tokenFlight ??
+        withRequestDeadline(scope.controller.signal, apiConfig.timeoutMs, () =>
+          auth.getFreshToken(workspace.sessionId, workspace.organizationId),
+        );
+      scope.tokenFlight = pending;
+      try {
+        const token = await pending;
+        if (verified.current !== scope) throw requestCancelled();
+        return token;
+      } finally {
+        if (scope.tokenFlight === pending) scope.tokenFlight = undefined;
+      }
+    },
+    [auth],
+  );
 
-  const reportDenial = (
-    workspace: VerifiedWorkspace,
-    status: ProtectedDenial,
-  ) => {
-    if (verified.current === workspace) {
-      checkAccess(status);
-    }
-  };
+  const reportDenial = useCallback(
+    (workspace: VerifiedWorkspace, status: ProtectedDenial) => {
+      if (verified.current?.workspace === workspace) {
+        checkAccess(status);
+      }
+    },
+    [checkAccess],
+  );
 
   return {
     access,

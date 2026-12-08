@@ -9,13 +9,16 @@ import { RootNavigator } from '@/navigation';
 import { SplashScreen } from '@/features/startup';
 import { useAppTheme } from '@/providers/ThemeProvider';
 import { AppProviders } from './AppProviders';
+import { AppErrorBoundary } from './AppErrorBoundary';
 
 type AppStage = 'splash' | 'access';
 
 export function App() {
   return (
     <AppProviders>
-      <AppContent />
+      <AppErrorBoundary>
+        <AppContent />
+      </AppErrorBoundary>
     </AppProviders>
   );
 }

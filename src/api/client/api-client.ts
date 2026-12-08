@@ -1,46 +1,8 @@
 import { apiConfig } from '@/config';
-import { ApiError, isApiErrorBody } from './api-error';
+import { buildApiUrl } from '@/config/api-url';
+import { ApiError, httpError } from './api-error';
 import type { ApiRequestOptions } from './api-types';
-
-function buildUrl(baseUrl: string, path: string): string {
-  const normalizedBase = baseUrl.replace(/\/+$/, '');
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${normalizedBase}${normalizedPath}`;
-}
-
-function mergeSignals(
-  signals: Array<AbortSignal | undefined>,
-): AbortSignal | undefined {
-  const active = signals.filter((s): s is AbortSignal => Boolean(s));
-  if (active.length === 0) {
-    return undefined;
-  }
-  if (active.length === 1) {
-    return active[0];
-  }
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  for (const signal of active) {
-    if (signal.aborted) {
-      controller.abort();
-      return controller.signal;
-    }
-    signal.addEventListener('abort', onAbort, { once: true });
-  }
-  return controller.signal;
-}
-
-async function parseResponseBody(response: Response): Promise<unknown> {
-  if (response.status === 204) {
-    return undefined;
-  }
-  const contentType = response.headers.get('content-type') ?? '';
-  if (contentType.includes('application/json')) {
-    return response.json();
-  }
-  const text = await response.text();
-  return text.length > 0 ? text : undefined;
-}
+import { requestCancelled, withRequestDeadline } from './request-lifetime';
 
 export interface ApiClient {
   request<T>(path: string, options?: ApiRequestOptions): Promise<T>;
@@ -55,70 +17,92 @@ export function createApiClient(config = apiConfig): ApiClient {
     path: string,
     options: ApiRequestOptions = {},
   ): Promise<T> {
-    const timeoutMs = options.timeoutMs ?? config.timeoutMs;
-    const timeoutController = new AbortController();
-    const timeout = setTimeout(() => timeoutController.abort(), timeoutMs);
+    const url = buildApiUrl(config.baseUrl, path);
+    if (!url) {
+      throw new ApiError({
+        code: 'NOT_CONFIGURED',
+        message: 'API destination is unavailable',
+      });
+    }
 
-    try {
-      const headers: Record<string, string> = {
-        ...config.defaultHeaders,
-        ...(options.headers ?? {}),
-      };
+    return withRequestDeadline(
+      options.signal,
+      options.timeoutMs ?? config.timeoutMs,
+      async signal => {
+        const headers: Record<string, string> = {
+          ...config.defaultHeaders,
+          ...(options.headers ?? {}),
+        };
+        for (const name of Object.keys(headers)) {
+          if (/^(authorization|cookie|cache-control)$/i.test(name))
+            delete headers[name];
+        }
+        headers['Cache-Control'] = 'no-store';
 
-      if (!options.skipAuth && options.authTokenProvider) {
-        const token = await options.authTokenProvider();
-        if (token) {
+        if (!options.skipAuth && options.authTokenProvider) {
+          const token = await options.authTokenProvider();
+          if (signal.aborted) throw requestCancelled();
+          if (!token || /[^A-Za-z0-9_.-]/.test(token)) {
+            throw new ApiError({
+              code: 'UNAUTHENTICATED',
+              message: 'Session credential is unavailable',
+            });
+          }
           headers.Authorization = `Bearer ${token}`;
         }
-      }
 
-      const response = await fetch(buildUrl(config.baseUrl, path), {
-        method: options.method ?? 'GET',
-        headers,
-        body:
-          options.body === undefined ? undefined : JSON.stringify(options.body),
-        signal: mergeSignals([options.signal, timeoutController.signal]),
-      });
-
-      const body = await parseResponseBody(response);
-
-      if (!response.ok) {
-        if (isApiErrorBody(body)) {
+        let response: Response;
+        try {
+          const requestOptions: RequestInit & { redirect: 'error' } = {
+            method: options.method ?? 'GET',
+            headers,
+            body:
+              options.body === undefined
+                ? undefined
+                : JSON.stringify(options.body),
+            credentials: 'omit',
+            redirect: 'error',
+            signal,
+          };
+          response = await fetch(url, requestOptions);
+        } catch {
+          if (signal.aborted) throw requestCancelled();
           throw new ApiError({
-            message: body.error.message,
-            code: body.error.code,
-            status: response.status,
-            requestId: body.error.requestId,
+            message: 'Network request failed',
+            code: 'NETWORK_ERROR',
           });
         }
-        throw new ApiError({
-          message: `Request failed with status ${response.status}`,
-          code: 'UNKNOWN_ERROR',
-          status: response.status,
-          causeValue: body,
-        });
-      }
-
-      return body as T;
-    } catch (error) {
-      if (error instanceof ApiError) {
-        throw error;
-      }
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new ApiError({
-          message: 'Request timed out or was cancelled',
-          code: 'TIMEOUT',
-          causeValue: error,
-        });
-      }
-      throw new ApiError({
-        message: 'Network request failed',
-        code: 'NETWORK_ERROR',
-        causeValue: error,
-      });
-    } finally {
-      clearTimeout(timeout);
-    }
+        if (signal.aborted) throw requestCancelled();
+        if (
+          response.redirected ||
+          (response.status >= 300 && response.status < 400)
+        ) {
+          throw new ApiError({
+            code: 'INVALID_RESPONSE',
+            message: 'API redirects are disabled',
+          });
+        }
+        if (response.status === 204) return undefined as T;
+        const contentType = response.headers
+          .get('content-type')
+          ?.split(';')[0]
+          .trim()
+          .toLowerCase();
+        const body: unknown =
+          contentType === 'application/json'
+            ? await response.json().catch(() => undefined)
+            : undefined;
+        if (signal.aborted) throw requestCancelled();
+        if (!response.ok) throw httpError(response.status, body);
+        if (body === undefined) {
+          throw new ApiError({
+            code: 'INVALID_RESPONSE',
+            message: 'The server returned unreadable JSON',
+          });
+        }
+        return body as T;
+      },
+    );
   }
 
   return {
@@ -136,15 +120,22 @@ export async function getAuthenticatedJson(
   getToken: () => Promise<string>,
   signal: AbortSignal,
 ) {
-  if (!apiConfig.baseUrl.endsWith('/api/v1')) {
-    throw new Error('Authenticated API is not configured');
+  if (!buildApiUrl(apiConfig.baseUrl, path)) {
+    throw new ApiError({
+      code: 'NOT_CONFIGURED',
+      message: 'Authenticated API is unavailable',
+    });
   }
-  const token = await getToken();
-  if (signal.aborted) {
-    throw new Error('Authenticated request was cancelled');
-  }
-  return apiClient.get<unknown>(path, {
-    authTokenProvider: async () => token,
+  return withRequestDeadline(
     signal,
-  });
+    apiConfig.timeoutMs,
+    async requestSignal => {
+      const token = await getToken();
+      if (requestSignal.aborted) throw requestCancelled();
+      return apiClient.get<unknown>(path, {
+        authTokenProvider: async () => token,
+        signal: requestSignal,
+      });
+    },
+  );
 }

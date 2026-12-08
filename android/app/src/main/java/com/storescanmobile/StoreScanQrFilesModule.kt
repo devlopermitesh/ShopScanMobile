@@ -87,10 +87,13 @@ class StoreScanQrFilesModule(private val context: ReactApplicationContext) :
         if (job.cancelled) return@execute
         val endpoint = URL(url)
         require(endpoint.protocol == "https" && endpoint.userInfo == null && endpoint.ref == null)
-        require(endpoint.path.contains("/api/v1/") && endpoint.host.isNotEmpty())
-        require(mime == PNG || mime == SVG || mime == CSV)
-        if (mime == CSV) require(endpoint.path.endsWith("/api/v1/reports/export"))
-        require(token.isNotEmpty() && token.none { it.isWhitespace() })
+        require(endpoint.host.isNotEmpty())
+        require(when (mime) {
+          PNG, SVG -> QR_DOWNLOAD.matches(endpoint.path)
+          CSV -> endpoint.path == "/api/v1/reports/export"
+          else -> false
+        })
+        require(BEARER_TOKEN.matches(token))
         val connection = endpoint.openConnection() as? HttpsURLConnection
           ?: throw IOException("HTTPS transport unavailable")
         job.connection = connection
@@ -133,7 +136,7 @@ class StoreScanQrFilesModule(private val context: ReactApplicationContext) :
         }
         if (imageJobs.remove(id, job)) promise.resolve(result)
       } catch (_: SocketTimeoutException) {
-        if (imageJobs.remove(id, job)) promise.reject("CANCELLED", "File request timed out")
+        if (imageJobs.remove(id, job)) promise.reject("TIMEOUT", "File request timed out")
       } catch (_: IOException) {
         if (imageJobs.remove(id, job)) promise.reject("NETWORK_ERROR", "Could not read the file")
       } catch (_: Exception) {
@@ -213,7 +216,7 @@ class StoreScanQrFilesModule(private val context: ReactApplicationContext) :
         if (saveJobs.remove(id, job)) job.promise.resolve(null)
       }
     } catch (_: Exception) {
-      if (saveJobs.remove(id, job)) job.promise.reject("SAVE_FAILED", "Could not save the QR image")
+      if (saveJobs.remove(id, job)) job.promise.reject("SAVE_FAILED", "Could not save the file")
     } finally {
       if (!published) uri?.let { destination ->
         runCatching { resolver.delete(destination, null, null) }
@@ -266,6 +269,8 @@ class StoreScanQrFilesModule(private val context: ReactApplicationContext) :
     private const val PNG = "image/png"
     private const val SVG = "image/svg+xml"
     private const val CSV = "text/csv"
+    private val QR_DOWNLOAD = Regex("/api/v1/qr-codes/[A-Za-z0-9_-]+/download")
+    private val BEARER_TOKEN = Regex("[A-Za-z0-9_.-]+")
     private val SAFE_QR_NAME = Regex("storescan-[a-z0-9-]+\\.(png|svg)")
     private val SAFE_REPORT_NAME = Regex("storescan-report-\\d{4}-\\d{2}-\\d{2}-to-\\d{4}-\\d{2}-\\d{2}\\.csv")
     private fun maxBytesFor(mime: String) = if (mime == CSV) 4 * 1024 * 1024 else 512 * 1024

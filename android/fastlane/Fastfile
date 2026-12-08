@@ -1,0 +1,43 @@
+require File.expand_path("release_inputs", __dir__)
+require "supply"
+
+default_platform(:android)
+
+platform :android do
+  desc "Upload an existing StoreScan bundle to Google Play Internal Testing"
+  lane :deploy_internal do |options|
+    begin
+      if (options.keys - %i[aab credentials]).any?
+        raise StoreScanRelease::ConfigurationError, "Supported lane options are aab and credentials."
+      end
+
+      source = StoreScanRelease.credential_source(options[:credentials])
+      aab = StoreScanRelease.bundle_path(options[:aab], source)
+      status = StoreScanRelease.release_status(ENV["PLAY_INTERNAL_RELEASE_STATUS"])
+
+      ENV.keys.grep(/\ASUPPLY_/).each { |key| ENV.delete(key) }
+      ENV.delete("DEBUG")
+      Supply::Client.singleton_class.prepend(StoreScanRelease::NoPublisherRetries)
+      StoreScanRelease.with_release_notes(ENV["STORESCAN_RELEASE_NOTES"], ENV["RUNNER_TEMP"]) do |metadata|
+        StoreScanRelease.with_credential(source) do |json_key|
+          upload_to_play_store(
+            package_name: "com.storescanmobile",
+            track: "internal",
+            aab: aab,
+            json_key: json_key,
+            release_status: status,
+            metadata_path: metadata,
+            skip_upload_apk: true,
+            skip_upload_metadata: true,
+            skip_upload_images: true,
+            skip_upload_screenshots: true,
+            skip_upload_changelogs: metadata.nil?,
+            rescue_changes_not_sent_for_review: false
+          )
+        end
+      end
+    rescue StoreScanRelease::ConfigurationError => error
+      UI.user_error!(error.message)
+    end
+  end
+end

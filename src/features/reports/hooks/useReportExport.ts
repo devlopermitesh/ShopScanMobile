@@ -11,7 +11,7 @@ import { nativeFileRequestId, qrFiles } from '@/lib/native/qr-files';
 import { getReport } from '../api/reports.api';
 import { ReportFormatError, reportMediaType } from '../utils/report-csv';
 
-type ExportJob = { id: string; controller: AbortController };
+type ExportJob = { cancel: () => void };
 
 export function canExportReport(workspace?: VerifiedWorkspace) {
   return (
@@ -34,25 +34,18 @@ export function useReportExport(online: boolean) {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      const job = active.current;
-      if (!job) return;
-      job.controller.abort();
-      files?.cancelSave(job.id);
+      active.current?.cancel();
     };
-  }, [access, files]);
+  }, [access]);
 
-  const cancel = () => {
-    const job = active.current;
-    if (!job) return;
-    job.controller.abort();
-    files?.cancelSave(job.id);
-  };
+  const cancel = () => active.current?.cancel();
 
   const save = async (filters: AnalyticsFilters) => {
     if (
       active.current ||
       !online ||
       !access ||
+      access.signal.aborted ||
       !canExportReport(access.workspace) ||
       !files?.canSaveFiles
     )
@@ -62,22 +55,26 @@ export function useReportExport(online: boolean) {
       setMessage('Choose a valid report date range.');
       return false;
     }
-    const job = {
-      id: nativeFileRequestId(),
-      controller: new AbortController(),
+    const id = nativeFileRequestId();
+    const controller = new AbortController();
+    const abort = () => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      files.cancelSave(id);
     };
-    active.current = job;
+    access.signal.addEventListener('abort', abort, { once: true });
+    active.current = { cancel: abort };
     setMessage(undefined);
     setRunning(true);
     try {
       const { body, filename } = await getReport(
         validated.data,
         access.getToken,
-        job.controller.signal,
+        controller.signal,
       );
-      if (!mounted.current || job.controller.signal.aborted) return false;
-      await files.saveFile(job.id, filename, reportMediaType, body);
-      if (!mounted.current || job.controller.signal.aborted) return false;
+      if (!mounted.current || controller.signal.aborted) return false;
+      await files.saveFile(id, filename, reportMediaType, body);
+      if (!mounted.current || controller.signal.aborted) return false;
       showAppToast({
         title: 'Report saved.',
         message: 'Downloads · StoreScan',
@@ -85,7 +82,7 @@ export function useReportExport(online: boolean) {
       });
       return true;
     } catch (error) {
-      if (!mounted.current || job.controller.signal.aborted) return false;
+      if (!mounted.current || controller.signal.aborted) return false;
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 401 || status === 402) {
         access.reportDenial(status);
@@ -100,6 +97,7 @@ export function useReportExport(online: boolean) {
       );
       return false;
     } finally {
+      access.signal.removeEventListener('abort', abort);
       active.current = null;
       if (mounted.current) setRunning(false);
     }

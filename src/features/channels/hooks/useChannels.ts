@@ -7,12 +7,16 @@ import { getChannels } from '../api/channels.api';
 export function useChannels() {
   const access = useVerifiedWorkspace();
   const workspace = access?.workspace;
+  const allowed =
+    workspace?.userId &&
+    workspace.companyId &&
+    workspace.permissions.includes('links:read');
   return useQuery({
-    queryKey: workspace
+    queryKey: allowed
       ? queryKeys.channels(workspace.userId, workspace.companyId)
       : ['workspace', 'unverified', 'channels'],
     queryFn:
-      access && workspace?.permissions.includes('links:read')
+      access && allowed
         ? ({ signal }) =>
             getChannels(workspace.companyId, access.getToken, signal)
         : skipToken,

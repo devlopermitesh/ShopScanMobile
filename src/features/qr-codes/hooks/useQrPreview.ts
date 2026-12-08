@@ -38,10 +38,13 @@ export function qrPreviewOptions(
 export function useQrPreview(id: string, shortUrl: string) {
   const access = useVerifiedWorkspace();
   const online = useAnalyticsOnline();
-  const enabled = !!qrFiles() && !!qrSafeWebUrl(shortUrl);
+  const enabled =
+    !!access?.workspace.permissions.includes('links:read') &&
+    !!qrFiles() &&
+    !!qrSafeWebUrl(shortUrl);
   const query = useQuery(
     qrPreviewOptions(access?.workspace, id, enabled, access?.getToken),
   );
-  const denial = useAnalyticsDenial(access, query.error, null);
+  const denial = useAnalyticsDenial(access, query.error, null, false);
   return { query, denial, enabled, online };
 }

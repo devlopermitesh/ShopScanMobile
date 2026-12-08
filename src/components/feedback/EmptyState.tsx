@@ -40,7 +40,12 @@ export function EmptyState({
           color={tone === 'danger' ? colors.danger : colors.textSecondary}
         />
       </View>
-      <AppText variant="sectionTitle" align="center" accessibilityRole="header">
+      <AppText
+        variant="sectionTitle"
+        align="center"
+        accessibilityRole="header"
+        accessibilityLiveRegion={tone === 'danger' ? 'polite' : undefined}
+      >
         {title}
       </AppText>
       {!!description && (

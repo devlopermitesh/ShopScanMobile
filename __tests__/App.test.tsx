@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
+import NetInfo, { NetInfoStateType, type NetInfoState } from '@react-native-community/netinfo';
 import { onlineManager, QueryClient } from '@tanstack/react-query';
 import { createNavigationContainerRef } from '@react-navigation/native';
 import type { RootStackParamList as MockRootStackParamList } from '@/navigation/navigation.types';
@@ -51,6 +52,7 @@ jest.mock('@gorhom/bottom-sheet', () => ({
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
   default: { addEventListener: jest.fn(() => jest.fn()) },
+  NetInfoStateType: { unknown: 'unknown' },
 }));
 jest.mock('react-native-date-picker', () => {
   const { View } = require('react-native');
@@ -78,12 +80,14 @@ jest.mock('@/components/charts/DonutChart', () => ({
   },
 }));
 let mockUseRealOverview = false;
+let mockRenderFailure = false;
 jest.mock('@/features/dashboard/screens/OverviewScreen', () => ({
   OverviewScreen: (
     props: React.ComponentProps<
       typeof import('@/features/dashboard/screens/OverviewScreen').OverviewScreen
     >,
   ) => {
+    if (mockRenderFailure) throw new Error('Private render detail');
     if (mockUseRealOverview) {
       const { OverviewScreen } = jest.requireActual<
         typeof import('@/features/dashboard/screens/OverviewScreen')
@@ -322,12 +326,14 @@ describe('App access and navigation', () => {
   let active: AuthSession | null;
   let finishSplash: ((result: { finished: boolean }) => void) | undefined;
   let appState: ((state: AppStateStatus) => void) | undefined;
-  let sdkSessionChanged: ((id: string | null) => void) | undefined;
+  let sdkSessionChanged: Parameters<typeof clerkAuth.subscribe>[0] | undefined;
+  let networkChanged: ((state: NetInfoState) => void) | undefined;
   let get: jest.SpiedFunction<typeof apiClient.get>;
 
   beforeEach(() => {
     active = null;
     mockUseRealOverview = false;
+    mockRenderFailure = false;
     jest.mocked(qrFiles).mockReset();
     finishSplash = undefined;
     auth.restore.mockImplementation(async () => active);
@@ -343,6 +349,10 @@ describe('App access and navigation', () => {
     });
     auth.subscribe.mockImplementation(listener => {
       sdkSessionChanged = listener;
+      return jest.fn();
+    });
+    jest.mocked(NetInfo.addEventListener).mockImplementation(listener => {
+      networkChanged = listener;
       return jest.fn();
     });
     jest
@@ -428,6 +438,15 @@ describe('App access and navigation', () => {
     await ReactTestRenderer.act(async () => {
       appState?.('background');
       appState?.('active');
+    });
+  }
+
+  function changeNetwork(isConnected: boolean) {
+    networkChanged?.({
+      type: NetInfoStateType.unknown,
+      isConnected,
+      isInternetReachable: null,
+      details: null,
     });
   }
 
@@ -672,6 +691,28 @@ describe('App access and navigation', () => {
     expect(queryClient.getQueryData(queryKeys.me('user'))).toBeUndefined();
   });
 
+  test('keeps an incomplete sign out locked across an in-process app remount', async () => {
+    active = session;
+    auth.signOut.mockRejectedValueOnce(new Error('Failed sign out'));
+    await showApp();
+    await selectTab('Settings');
+    await press('Sign out');
+    await press('Confirm sign out');
+    const failed = output();
+
+    await ReactTestRenderer.act(async () => renderer.unmount());
+    await showApp();
+    const remounted = output();
+    const workspaceChecks = get.mock.calls.filter(([path]) => path === '/me');
+    await press('Retry sign out');
+
+    expect(failed).toContain('Sign out incomplete');
+    expect(remounted).toContain('Sign out incomplete');
+    expect(workspaceChecks).toHaveLength(1);
+    expect(tabs()).toHaveLength(0);
+    expect(output()).toContain('Sign in to StoreScan');
+  });
+
   test('cancels an in-flight workspace response when the Clerk session ends', async () => {
     active = session;
     await showApp();
@@ -775,6 +816,19 @@ describe('App access and navigation', () => {
     expect(mockNavigationRef.getCurrentRoute()?.name).toBe('OverviewHome');
     expect(queryClient.getQueryData(queryKeys.me('user'))).toBeUndefined();
     expect(queryClient.getQueryData(detailKey)).toBeUndefined();
+  });
+
+  test('revalidates a same-session organization change before showing protected screens again', async () => {
+    active = session;
+    await showApp();
+    auth.getMemberships.mockResolvedValueOnce({ count: 0, organizationId: null });
+    await ReactTestRenderer.act(async () => {
+      active = { ...session, organizationId: null };
+      sdkSessionChanged?.(session.id, null);
+    });
+    expect(tabs()).toHaveLength(0);
+    expect(output()).toContain('Set up your business workspace');
+    expect(queryClient.getQueriesData({ queryKey: ['workspace'] })).toEqual([]);
   });
 
   test('updates the theme without signing out or leaving the active tab', async () => {
@@ -1006,13 +1060,14 @@ describe('App access and navigation', () => {
       });
     const saveFile = jest.fn().mockResolvedValue(undefined);
     const cancelFetch = jest.fn();
+    const cancelSave = jest.fn();
     jest.mocked(qrFiles).mockReturnValue({
       canSaveFiles: true,
       copyText: jest.fn(),
       fetchFile,
       saveFile,
       cancelFetch,
-      cancelSave: jest.fn(),
+      cancelSave,
     });
     await showApp();
     await selectTab('Settings');
@@ -1058,6 +1113,8 @@ describe('App access and navigation', () => {
     });
     await queryUpdates();
     expect(cancelFetch).toHaveBeenCalled();
+    expect(cancelSave).toHaveBeenCalledTimes(1);
+    expect(cancelSave).toHaveBeenCalledWith('mock-export');
     expect(saveFile).toHaveBeenCalledTimes(1);
     expect(tabs()).toHaveLength(0);
     expect(queryClient.getQueriesData({ queryKey: ['workspace'] })).toEqual([]);
@@ -1187,13 +1244,14 @@ describe('App access and navigation', () => {
       .mockRejectedValueOnce(new Error('Out of space'))
       .mockResolvedValue(undefined);
     const cancelFetch = jest.fn();
+    const cancelSave = jest.fn();
     jest.mocked(qrFiles).mockReturnValue({
       canSaveFiles: true,
       copyText: jest.fn().mockResolvedValue(undefined),
       fetchFile,
       saveFile,
       cancelFetch,
-      cancelSave: jest.fn(),
+      cancelSave,
     });
     await showApp();
     await selectTab('Links');
@@ -1239,6 +1297,8 @@ describe('App access and navigation', () => {
     });
     await queryUpdates();
     expect(cancelFetch).toHaveBeenCalled();
+    expect(cancelSave).toHaveBeenCalledTimes(1);
+    expect(cancelSave).toHaveBeenCalledWith('mock-export');
     expect(saveFile).toHaveBeenCalledTimes(2);
     expect(output()).not.toContain(record.shortUrl);
     expect(
@@ -1246,6 +1306,100 @@ describe('App access and navigation', () => {
         queryKey: queryKeys.workspace('user', 'company'),
       }),
     ).toEqual([]);
+  });
+
+  test('coalesces concurrent analytics and channel token retrieval for the current workspace', async () => {
+    mockAnalytics();
+    let finishToken: (token: string) => void = () => {};
+    auth.getFreshToken
+      .mockResolvedValueOnce('workspace.token')
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finishToken = resolve;
+      }));
+
+    await showApp();
+    await queryUpdates();
+    expect(auth.getFreshToken).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls.map(([path]) => path)).toEqual(['/me']);
+
+    await ReactTestRenderer.act(async () => finishToken('protected.token'));
+    await queryUpdates();
+    expect(get.mock.calls.map(([path]) => path)).toEqual(expect.arrayContaining([
+      '/me',
+      '/channels',
+      '/analytics/overview?range=30d&channel=all',
+    ]));
+    expect(auth.getFreshToken).toHaveBeenCalledTimes(2);
+  });
+
+  test('checks workspace once on reconnect and foreground and discards cache after a permission change', async () => {
+    mockAnalytics();
+    await showApp();
+    await queryUpdates();
+    const oldKey = queryKeys.channels(session.userId, 'company');
+    expect(queryClient.getQueryData(oldKey)).toBeDefined();
+    await ReactTestRenderer.act(async () => changeNetwork(false));
+    await queryUpdates();
+    expect(output()).toContain('Showing the last loaded results.');
+
+    const response = get.getMockImplementation();
+    let finishWorkspace: (value: unknown) => void = () => {};
+    get.mockClear();
+    get.mockImplementation((path, options) =>
+      path === '/me'
+        ? new Promise(resolve => { finishWorkspace = resolve; })
+        : response?.(path, options) ?? Promise.resolve(undefined),
+    );
+    await ReactTestRenderer.act(async () => changeNetwork(true));
+    await foreground();
+    expect(get.mock.calls.map(([path]) => path)).toEqual(['/me']);
+    expect(tabs()).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => finishWorkspace(workspace));
+    await queryUpdates();
+    expect(tabs()).toHaveLength(4);
+    expect(queryClient.getQueryData(oldKey)).toBeUndefined();
+    expect(get.mock.calls.some(([path]) => path === '/channels')).toBe(false);
+  });
+
+  test('keeps a denied QR list local and hides the cached links', async () => {
+    mockLinks();
+    await showApp();
+    await selectTab('Links');
+    await queryUpdates();
+    expect(output()).toContain('QR codes by store');
+    const response = get.getMockImplementation();
+    get.mockImplementation(async (path, options) => {
+      if (path.startsWith('/qr-codes?')) {
+        throw new ApiError({ code: 'UNAUTHORIZED', status: 403, message: 'Denied' });
+      }
+      return response?.(path, options);
+    });
+
+    await ReactTestRenderer.act(async () =>
+      renderer.root.findByType(RefreshControl).props.onRefresh(),
+    );
+    await queryUpdates();
+    expect(tabs()).toHaveLength(4);
+    expect(output()).toContain('Links access unavailable');
+    expect(output()).not.toContain('printed-harbor');
+    expect(get.mock.calls.filter(([path]) => path === '/me')).toHaveLength(1);
+  });
+
+  test('uses a safe render fallback and verifies the workspace again on retry', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    active = session;
+    mockRenderFailure = true;
+    await showApp();
+    expect(output()).toContain('Something went wrong');
+    expect(output()).not.toContain('Private render detail');
+    expect(tabs()).toHaveLength(0);
+
+    mockRenderFailure = false;
+    await press('Try again');
+    await ReactTestRenderer.act(async () => finishSplash?.({ finished: true }));
+    expect(tabs()).toHaveLength(4);
+    expect(get.mock.calls.filter(([path]) => path === '/me')).toHaveLength(2);
   });
 
   test('renders dashboard data, uses dynamic filters, and View all opens Stores', async () => {

@@ -1,7 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  FlatList,
+  RefreshControl,
+  StyleSheet,
+  View,
+  type ListRenderItem,
+} from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { QrCode } from 'lucide-react-native';
+import { ApiError } from '@/api/client/api-error';
 import { ChannelFilter } from '@/components/analytics/ChannelFilter';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { ErrorState } from '@/components/feedback/ErrorState';
@@ -63,7 +70,9 @@ export function LinksScreen({
     isDebouncing,
   } = useQrCodes(input, channelId);
   const offline = !online || query.fetchStatus === 'paused';
-  const allowed = !!access && canReadChannels && !denial;
+  const listDenied =
+    query.error instanceof ApiError && query.error.status === 403;
+  const allowed = !!access && canReadChannels && !denial && !listDenied;
   const data = allowed && !isDebouncing ? query.data : undefined;
   const actions = useQrActions(allowed, !offline);
   const groups = useMemo(() => groupQrCodes(data ?? []), [data]);
@@ -80,7 +89,32 @@ export function LinksScreen({
       }),
     [groups, expansion],
   );
-  const count = groups.reduce((sum, group) => sum + group.codes.length, 0);
+  const count = useMemo(
+    () => groups.reduce((sum, group) => sum + group.codes.length, 0),
+    [groups],
+  );
+  const renderItem = useCallback<ListRenderItem<ListRow>>(
+    ({ item }) =>
+      item.kind === 'store' ? (
+        <StoreQrHeading
+          group={item.group}
+          expanded={item.expanded}
+          onPress={() =>
+            setExpansion(previous =>
+              new Map(previous).set(item.group.id, !item.expanded),
+            )
+          }
+        />
+      ) : (
+        <QrRecordCard
+          record={item.record}
+          actions={actions}
+          onPreview={() => setSheet({ id: item.record.id, mode: 'preview' })}
+          onDownload={() => setSheet({ id: item.record.id, mode: 'download' })}
+        />
+      ),
+    [actions],
+  );
   const selected = sheet && data?.find(record => record.id === sheet.id);
   const canViewStore = access?.workspace.permissions.includes('reports:read');
   const channelOptions = useMemo(() => {
@@ -150,7 +184,19 @@ export function LinksScreen({
           <EmptyState
             icon={QrCode}
             title="Links access unavailable"
-            description="Your workspace role does not include permission to view QR codes."
+            description="Ask your workspace administrator to check your QR code access."
+            action={
+              listDenied && canReadChannels && !offline && !isDebouncing
+                ? {
+                    label: 'Try again',
+                    onPress: () => {
+                      if (!access.signal.aborted) {
+                        query.refetch({ cancelRefetch: false });
+                      }
+                    },
+                  }
+                : undefined
+            }
           />
         </AppCard>
       </ScreenContainer>
@@ -278,30 +324,7 @@ export function LinksScreen({
         accessibilityLabel="Links and QR codes"
         data={rows}
         keyExtractor={rowKey}
-        renderItem={({ item }) =>
-          item.kind === 'store' ? (
-            <StoreQrHeading
-              group={item.group}
-              expanded={item.expanded}
-              onPress={() =>
-                setExpansion(previous =>
-                  new Map(previous).set(item.group.id, !item.expanded),
-                )
-              }
-            />
-          ) : (
-            <QrRecordCard
-              record={item.record}
-              actions={actions}
-              onPreview={() =>
-                setSheet({ id: item.record.id, mode: 'preview' })
-              }
-              onDownload={() =>
-                setSheet({ id: item.record.id, mode: 'download' })
-              }
-            />
-          )
-        }
+        renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         contentContainerStyle={styles.list}
