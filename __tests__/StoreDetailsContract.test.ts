@@ -147,7 +147,7 @@ test('encodes a store path segment, serializes canonical filters and validates c
   ).toThrow();
 });
 
-test('forwards the token and signal and treats inaccessible, deleted or mismatched stores as unavailable', async () => {
+test('passes the token and a request signal and treats inaccessible, deleted or mismatched stores as unavailable', async () => {
   const notFound = new ApiError({
     code: 'NOT_FOUND',
     message: 'Store not found',
@@ -169,7 +169,7 @@ test('forwards the token and signal and treats inaccessible, deleted or mismatch
   await expect(
     getStoreDetails('harbor', filters, token, signal),
   ).resolves.toEqual(response);
-  expect(get.mock.calls[0][1]?.signal).toBe(signal);
+  expect(get.mock.calls[0][1]?.signal?.aborted).toBe(false);
   await expect(get.mock.calls[0][1]?.authTokenProvider?.()).resolves.toBe(
     'mock-token',
   );

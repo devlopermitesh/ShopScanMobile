@@ -137,14 +137,24 @@ test('serializes trimmed search, presets, custom ranges, sort and opaque cursor'
   ).toThrow();
 });
 
-test('passes bearer token and abort signal through the shared client', async () => {
+test('passes the bearer token and propagates cancellation to the shared client', async () => {
   const get = jest.spyOn(apiClient, 'get').mockResolvedValue(page);
-  const signal = new AbortController().signal;
+  const controller = new AbortController();
+  const { signal } = controller;
   await expect(getStores(request, null, token, signal)).resolves.toEqual(page);
-  expect(get.mock.calls[0][1]?.signal).toBe(signal);
+  expect(get.mock.calls[0][1]?.signal?.aborted).toBe(false);
   await expect(get.mock.calls[0][1]?.authTokenProvider?.()).resolves.toBe(
     'mock-token',
   );
+
+  get.mockImplementationOnce(async () => {
+    controller.abort();
+    return page;
+  });
+  await expect(getStores(request, null, token, signal)).rejects.toMatchObject({
+    code: 'CANCELLED',
+  });
+  expect(get.mock.calls[1][1]?.signal?.aborted).toBe(true);
 });
 
 test('keeps backend order, stops repeated cursors, and deduplicates store IDs', () => {

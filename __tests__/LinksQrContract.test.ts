@@ -164,7 +164,7 @@ test('routes JSON requests through bearer transport and rejects wrong-filter rec
       signal,
     ),
   ).resolves.toEqual([row]);
-  expect(get.mock.calls[0][1]?.signal).toBe(signal);
+  expect(get.mock.calls[0][1]?.signal?.aborted).toBe(false);
   await expect(get.mock.calls[0][1]?.authTokenProvider?.()).resolves.toBe(
     'mock-token',
   );

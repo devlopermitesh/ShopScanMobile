@@ -17,7 +17,6 @@ import {
   AppState,
   Linking,
   FlatList,
-  View as NativeView,
   RefreshControl,
   type AppStateStatus,
 } from 'react-native';
@@ -211,6 +210,7 @@ jest.mock('@react-navigation/native', () => {
 jest.mock('@react-navigation/native-stack', () => {
   const { createNavigatorFactory, StackRouter, useNavigationBuilder } =
     jest.requireActual('@react-navigation/native');
+  const { View } = require('react-native');
   function MockStackNavigator(props: React.PropsWithChildren) {
     const { state, descriptors, render } = useNavigationBuilder(
       StackRouter,
@@ -224,14 +224,14 @@ jest.mock('@react-navigation/native-stack', () => {
     return render(
       <>
         {retainedLinks && (
-          <NativeView
+          <View
             key={retainedLinks.key}
             style={{
               display: route.key === retainedLinks.key ? 'flex' : 'none',
             }}
           >
             {descriptors[retainedLinks.key].render()}
-          </NativeView>
+          </View>
         )}
         {screen.options.headerShown !== false &&
           screen.options.header?.({
