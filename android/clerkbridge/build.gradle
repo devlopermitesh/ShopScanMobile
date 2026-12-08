@@ -1,0 +1,22 @@
+apply plugin: "com.android.library"
+
+android {
+    namespace "com.storescanmobile.clerk"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        minSdk rootProject.ext.minSdkVersion
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.clerk:clerk-android-api:1.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    runtimeOnly(platform("com.squareup.okhttp3:okhttp-bom:5.4.0"))
+}

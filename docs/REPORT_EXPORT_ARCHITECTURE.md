@@ -1,0 +1,15 @@
+# M12 CSV report export
+
+ShopScan’s authenticated `GET /api/v1/reports/export` requires `reports:export` and an active workspace entitlement. The server derives the company from Clerk. Mobile sends the verified `range` and channel **key**, plus calendar `from`/exclusive `to` for Custom. Presets are Today, 7 days and 30 days. Custom accepts up to 366 days. The backend accepts optional store-name search and sorting, which are not part of the Settings export controls. It has no store ID, pagination or report type selector.
+
+The response is `text/csv; charset=utf-8` with attachment disposition `storescan-report-{from}-to-{to}.csv`, no-store and nosniff. The CSV uses server business dates in Asia/Kolkata and contains From, To, Store, Channel, Raw hits, Estimated human scans, Previous human scans and Change %. The screen defaults to 30 days and All. Custom drafts are in the existing date controls and initialize against the verified company timezone. The exported dates come from the authorized response, not the device clock.
+
+## Transport and file publication
+
+The action gets a fresh Clerk token and uses the shared M11 Android file transport with redirects disabled and the configured HTTPS API base. Output must use CSV media type, UTF-8 and the documented header. The reader caps CSV responses at 4 MiB and keeps the bounded contents in memory only during the export. Structured error bodies use their existing status/code. A report-only 403 stays in Settings. A 401 or 402 goes through M4 revalidation and removes protected content.
+
+The adapter validates the response’s calendar dates, their span and the requested channel for every row. It builds a local filename from verified dates and restricts the native filename to the expected numeric shape. Android 10+ writes the original UTF-8 data into the M11 MediaStore Downloads path **Downloads → StoreScan**. The row is pending until the stream closes and publication succeeds. It reports success only after publication. Closing the sheet, cancelling, or unmounting protected navigation aborts pending work. A failed or cancelled pending write is cleaned up. Exported files remain the user’s copies. File export is unavailable on older Android builds and platforms without the compatible bridge.
+
+## CSV integrity
+
+The backend quotes and escapes CSV values and prefixes an apostrophe for text starting with formula markers or tab/carriage return. Its guard is limited to the first character. Normal store creation and update trim names, but legacy names or spreadsheet normalization could still leave a leading-whitespace or full-width formula marker that the server rule misses. The app accepts the existing server-escaped text and refuses a CSV with unprotected formula-like store values after normalization of these leading characters. It does not rewrite rows. This is defense in depth, not a guarantee for every spreadsheet engine. A backend correction can strengthen protection for all export clients. The native bridge and spreadsheet behavior require owner verification. [Owner checklist](SETTINGS_ARCHITECTURE.md#owners-android-acceptance-checklist)
