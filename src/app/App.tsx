@@ -6,6 +6,9 @@ import {
   NavigationContainer,
 } from '@react-navigation/native';
 import { RootNavigator } from '@/navigation';
+import { envConfigurationError } from '@/config/env.config';
+import { ErrorState } from '@/components/feedback/ErrorState';
+import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { SplashScreen } from '@/features/startup';
 import { useAppTheme } from '@/providers/ThemeProvider';
 import { AppProviders } from './AppProviders';
@@ -50,14 +53,25 @@ function AppContent() {
       <StatusBar
         barStyle={stage === 'splash' || dark ? 'light-content' : 'dark-content'}
       />
-      {ready && (
-        <NavigationContainer theme={navigationTheme}>
-          <RootNavigator />
-        </NavigationContainer>
-      )}
+      {ready &&
+        (envConfigurationError ? (
+          <ScreenContainer scroll contentStyle={styles.configurationError}>
+            <ErrorState
+              title="StoreScan configuration problem"
+              description={`${envConfigurationError} Contact your build administrator.`}
+            />
+          </ScreenContainer>
+        ) : (
+          <NavigationContainer theme={navigationTheme}>
+            <RootNavigator />
+          </NavigationContainer>
+        ))}
       {stage === 'splash' && <SplashScreen onComplete={handleSplashComplete} />}
     </View>
   );
 }
 
-const styles = StyleSheet.create({ container: { flex: 1 } });
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  configurationError: { flexGrow: 1, justifyContent: 'center' },
+});

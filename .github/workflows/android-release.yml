@@ -90,15 +90,6 @@ jobs:
       filename: ${{ steps.verify.outputs.filename }}
       sha256: ${{ steps.verify.outputs.sha256 }}
     env:
-      APP_ENV: production
-      APP_DISTRIBUTION: play
-      WEB_SETUP_HANDOFF_ENABLED: 'false'
-      API_BASE_URL: ${{ vars.API_BASE_URL }}
-      CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
-      WEB_APP_URL: ${{ vars.WEB_APP_URL }}
-      SETTINGS_SUPPORT_URL: ${{ vars.SETTINGS_SUPPORT_URL }}
-      SETTINGS_PRIVACY_URL: ${{ vars.SETTINGS_PRIVACY_URL }}
-      SETTINGS_TERMS_URL: ${{ vars.SETTINGS_TERMS_URL }}
       ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -109,8 +100,20 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Validate production configuration
+      - name: Prepare and validate production configuration
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+          WEB_APP_URL: ${{ vars.WEB_APP_URL }}
+          SETTINGS_SUPPORT_URL: ${{ vars.SETTINGS_SUPPORT_URL }}
+          SETTINGS_PRIVACY_URL: ${{ vars.SETTINGS_PRIVACY_URL }}
+          SETTINGS_TERMS_URL: ${{ vars.SETTINGS_TERMS_URL }}
         run: |
+          set -euo pipefail
+          config_dir=$(mktemp -d "$RUNNER_TEMP/storescan-config.XXXXXX")
+          export ENVFILE="$config_dir/.env.production"
+          printf 'ENVFILE=%s\n' "$ENVFILE" >> "$GITHUB_ENV"
+          node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/app-env.mjs write-play "$ENVFILE"
           bash scripts/validate-release-config.sh play
           bash scripts/validate-release-config.sh certificate
       - run: npm ci
@@ -190,6 +193,11 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
+      - name: Remove temporary production configuration
+        if: ${{ always() && env.ENVFILE != '' }}
+        run: |
+          rm -f -- "$ENVFILE"
+          rmdir -- "$(dirname -- "$ENVFILE")"
 
   deploy:
     name: Internal deployment

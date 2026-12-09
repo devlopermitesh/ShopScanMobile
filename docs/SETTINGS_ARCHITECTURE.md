@@ -36,7 +36,7 @@ Settings opens a confirmation sheet. Cancel or dismiss leaves the session intact
 | Settings | Root, company and subscription screens, shared Settings row and account compositions, report form and presentation mapping in `src/features/settings/` |
 | Reports | `src/features/reports/` API, cancellable export hook and CSV validation |
 | Workspace and native | Existing Clerk bridge, M4 verified workspace context, native file transport, installed version constants |
-| Configuration | Optional build-time informational links with the existing Babel allowlist and environment configuration |
+| Configuration | Optional build-time informational links validated by the native environment configuration |
 | Shared UI and navigation | Settings stack, existing date and channel chips, inline custom date editor and semantic danger button |
 | Test cases | `__tests__/SettingsContract.test.ts` and Settings/Reports cases in `__tests__/App.test.tsx` |
 

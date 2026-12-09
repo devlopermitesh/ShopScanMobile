@@ -17,35 +17,7 @@ case "${1:-}" in
       fail 'Invalid version_code. Enter an unused integer between 1 and 2100000000.'
     ;;
   play)
-    [[ "${APP_ENV:-}" == production && "${APP_DISTRIBUTION:-}" == play &&
-       "${WEB_SETUP_HANDOFF_ENABLED:-}" == false ]] ||
-      fail 'Set production mode, Play distribution and disable the website setup handoff.'
-    [[ "${CLERK_PUBLISHABLE_KEY:-}" =~ ^pk_live_[A-Za-z0-9+/=_-]+$ ]] ||
-      fail 'Configure the production Clerk publishable key.'
-    node <<'NODE'
-function validUrl(value, path) {
-  const match = /^(https:\/\/[A-Za-z0-9.-]+(?::[1-9]\d{0,4})?)(\/.*)?$/.exec(value || '');
-  if (!match || match[0] !== value || !path.includes(match[2] || '')) return false;
-  try {
-    const { hostname } = new URL(match[1]);
-    return hostname.includes('.') &&
-      hostname.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) &&
-      !/^(?:\d+\.)+\d+$/.test(hostname) &&
-      !/(?:^|\.)(?:localhost|local|test|invalid|example)$/.test(hostname) &&
-      !/(?:^|\.)(?:ngrok[^.]*|trycloudflare\.com|loca\.lt|localhost\.run)(?:\.|$)/.test(hostname);
-  } catch {
-    return false;
-  }
-}
-if (!validUrl(process.env.API_BASE_URL, ['/api/v1', '/api/v1/'])) {
-  console.error('Configure the approved production HTTPS API root ending in /api/v1.');
-  process.exit(1);
-}
-if (process.env.WEB_APP_URL && !validUrl(process.env.WEB_APP_URL, ['', '/'])) {
-  console.error('WEB_APP_URL must be an approved public HTTPS origin.');
-  process.exit(1);
-}
-NODE
+    node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$(dirname -- "$0")/app-env.mjs" check play
     ;;
   certificate)
     certificate=${ANDROID_UPLOAD_CERT_SHA256:-}

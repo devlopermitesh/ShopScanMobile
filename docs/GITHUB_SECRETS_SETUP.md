@@ -22,6 +22,8 @@ Add the following under **Variables** on `android-signing`.
 | `SETTINGS_SUPPORT_URL` | Optional approved support HTTPS URL or support email link |
 | `SETTINGS_PRIVACY_URL`, `SETTINGS_TERMS_URL` | Optional published informational HTTPS pages |
 
+The Android build job writes those public app settings to a private runner-temporary environment file and selects it with `ENVFILE`. The workflow sets `APP_ENV=production`, `APP_DISTRIBUTION=play` and `WEB_SETUP_HANDOFF_ENABLED=false`. The certificate fingerprint is used to verify signing. It is outside the app configuration allowlist. Keep `API_BASE_URL` and the published Clerk key paired to the approved production deployment.
+
 Add `PLAY_INTERNAL_RELEASE_STATUS` under **Variables** on `google-play-internal` if the Play listing needs draft releases. Supported values are `draft` and `completed`. The default is `completed`, appropriate after Play accepts the initial upload and the app can accept completed testing releases. Confirm the listing state before deployment.
 
 Run the following owner setup from the repository root with an authenticated `gh` CLI and the GitHub repository configured. These commands transfer secret data through stdin.
@@ -48,4 +50,4 @@ unset storescan_key_password
 
 For optional Notion reporting, set the repository variable `NOTION_DATA_SOURCE_ID` to `430fd98b-6bf8-81a3-9367-000b87f25bd4`. The optional `NOTION_API_VERSION` variable defaults to `2026-12-01`. Add the integration token as the repository secret above. You can manually remove the retired Discord webhook secret from GitHub if it still exists. [Notion setup and verification](NOTION_DEVOPS_SETUP.md)
 
-Build-only runs receive Android signing secrets and no Google Play credential. The Notion reporter receives only the Notion secret and read-only GitHub metadata access. Server-side keys and passwords stay out of GitHub configuration variables and the JavaScript bundle. [GitHub Actions secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions)
+Build-only runs receive Android signing secrets and no Google Play credential. The Notion reporter receives only the Notion secret and read-only GitHub metadata access. Keep server-side keys and passwords in their protected secret scopes. [GitHub Actions secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions)

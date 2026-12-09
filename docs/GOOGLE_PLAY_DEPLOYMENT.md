@@ -10,7 +10,7 @@ StoreScan uses `com.storescanmobile` and builds one signed Android App Bundle pe
 
 ## Owner-triggered GitHub release
 
-1. Configure `android-signing` for either mode. For deployment, also configure `google-play-internal` and commit the generated `android/Gemfile.lock`. Ensure the workflows and chosen release commit are on the protected `main` branch. [GitHub setup](GITHUB_SECRETS_SETUP.md) [Lockfile setup](FASTLANE_SETUP.md)
+1. Configure `android-signing` for either mode and commit the npm lockfile updated by installing `react-native-config`. For deployment, also configure `google-play-internal` and commit the generated `android/Gemfile.lock`. Ensure the workflows and chosen release commit are on the protected `main` branch. [GitHub setup](GITHUB_SECRETS_SETUP.md) [Native dependency setup](CLERK_ANDROID_SETUP.md#native-build-configuration) [Fastlane lockfile setup](FASTLANE_SETUP.md)
 2. In GitHub select **Actions → Android release → Run workflow**, choose `main`, and enter the version name and an unused positive version code up to `2100000000`. Use a code higher than releases that a corrective update must supersede. Play Console is the source of truth for used codes. [Android versioning](https://developer.android.com/studio/publish/versioning)
 3. Keep **Upload to Google Play Internal Testing** off for Build Only. Approve the signing environment after quality checks. Download the verified AAB, checksum and manifest from the run. Only this mode is needed to prepare a manual initial upload.
 4. Turn on **Upload to Google Play Internal Testing** only when Play is ready. Enter optional release notes. Approve both protected environments at their corresponding jobs. The deployment downloads the already verified AAB from that run.
@@ -18,23 +18,27 @@ StoreScan uses `com.storescanmobile` and builds one signed Android App Bundle pe
 
 When configured, Notion records the CI, Build and Deploy job results. A Build Only run records Deploy as Skipped. An accepted upload records Draft or Completed according to the status used by Fastlane. [Notion activity setup](NOTION_DEVOPS_SETUP.md)
 
+The equivalent owner CLI command dispatches Build Only. Use an unused version code and set `deploy_to_internal_testing=true` when you intend to deploy the same artifact.
+
+```sh
+gh workflow run android-release.yml --ref main \
+  -f version_name=1.0.1 -f version_code=2 -f deploy_to_internal_testing=false
+```
+
 ## Owner local build and verification
 
-From the repository root, provide the approved production public variables in your shell, then use your existing local Gradle signing configuration. Replace the example version and supply the upload fingerprint as described in [Release signing](RELEASE_SIGNING.md).
+From the repository root, configure `.env.production` with the approved HTTPS API root and matching production Clerk publishable key. Set `APP_ENV=production`, `APP_DISTRIBUTION=play` and `WEB_SETUP_HANDOFF_ENABLED=false` in that file. Use the existing local Gradle signing configuration, replace the example version and supply the upload fingerprint. [Native build configuration](CLERK_ANDROID_SETUP.md#native-build-configuration) [Release signing](RELEASE_SIGNING.md)
 
 ```bash
-export APP_ENV=production APP_DISTRIBUTION=play WEB_SETUP_HANDOFF_ENABLED=false
-export API_BASE_URL='<approved HTTPS API root ending in /api/v1>'
-export CLERK_PUBLISHABLE_KEY='<production Clerk publishable key>'
 export ANDROID_UPLOAD_CERT_SHA256='<Play upload certificate SHA-256>'
 export RELEASE_VERSION_NAME=1.0.1 RELEASE_VERSION_CODE=2
 export ORG_GRADLE_PROJECT_STORESCAN_RELEASE_VERSION_NAME="$RELEASE_VERSION_NAME"
 export ORG_GRADLE_PROJECT_STORESCAN_RELEASE_VERSION_CODE="$RELEASE_VERSION_CODE"
 
 bash scripts/validate-release-config.sh version
-bash scripts/validate-release-config.sh play
+ENVFILE=.env.production bash scripts/validate-release-config.sh play
 npm ci
-(cd android && ./gradlew :app:bundleRelease --no-daemon --no-configuration-cache --no-build-cache)
+(cd android && ENVFILE=.env.production ./gradlew :app:bundleRelease --no-daemon --no-configuration-cache --no-build-cache)
 mkdir -p android/release-artifacts
 bash scripts/verify-release-artifact.sh build \
   android/app/build/outputs/bundle/release/app-release.aab \

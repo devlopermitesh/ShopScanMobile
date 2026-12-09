@@ -2,7 +2,7 @@
 
 M13 completes source hardening. A production release still requires owner acceptance.
 
-- [ ] Confirm the approved ShopScan production HTTPS origin and exact `/api/v1` root. Configure `APP_ENV=production` and the live Clerk publishable key with the matching backend instance. Keep server credentials out of mobile configuration. Review the full environment allowlist and the deployment configuration used to build.
+- [ ] Confirm the approved ShopScan production HTTPS origin and exact `/api/v1` root. Pair the live Clerk publishable key with that backend in `.env.production` or the protected `android-signing` variables. Check the redacted build summary for production, Play distribution, the live Clerk key mode and disabled website setup. [Native build configuration](CLERK_ANDROID_SETUP.md#native-build-configuration)
 - [ ] Confirm production Clerk hosted sign-in and registration, Android callback allowlist, instance and account lifecycle settings. Verify mobile and backend tenant authorization with controlled workspace fixtures.
 - [ ] Set Play distribution for all Play delivery tracks and confirm informational billing states with the external setup action absent. Keep the setup link restricted to approved non-Play internal distributions. Review current billing and data safety requirements before submission. [Play Developer Program Policy](https://support.google.com/googleplay/android-developer/answer/18265346)
 - [ ] Confirm Android application ID `com.storescanmobile`, version name and version code. Supply owner-managed release signing outside the repository and verify the final certificate. Native debug and release variants need separate acceptance.

@@ -2,6 +2,65 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+def envSelection = providers.environmentVariable("ENVFILE").orNull
+if (providers.systemProperty("ENVFILE").isPresent() || project.hasProperty("defaultEnvFile") || project.hasProperty("envConfigFiles")) {
+    throw new GradleException("Select the app environment using the ENVFILE environment variable")
+}
+if (envSelection == "") {
+    throw new GradleException("ENVFILE must name an environment file or be unset for .env")
+}
+def appRoot = rootProject.projectDir.parentFile
+def selectedName = envSelection ?: ".env"
+def selectedEnv = new File(selectedName)
+if (!selectedEnv.isAbsolute()) {
+    selectedEnv = new File(appRoot, selectedName)
+}
+def hasAppEnv = selectedEnv.isFile()
+if (!hasAppEnv && (envSelection != null || selectedEnv.exists())) {
+    throw new GradleException("The selected StoreScan environment file could not be read")
+}
+def playAppEnv = false
+if (hasAppEnv) {
+    apply from: project(':react-native-config').file('dotenv.gradle')
+    def parsedAssignments = project.env.keySet().sort().collect { key -> "$key=${project.env[key]}\n" }.join()
+    def parsedEnvHash = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(parsedAssignments.getBytes("UTF-8")).encodeHex().toString()
+    def validation = providers.exec {
+        workingDir appRoot
+        commandLine "node", "--experimental-strip-types", "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+            "scripts/app-env.mjs", "check-android", selectedName, parsedEnvHash
+        ignoreExitValue = true
+    }
+    if (validation.result.get().exitValue != 0) {
+        throw new GradleException(validation.standardError.asText.get().trim())
+    }
+    logger.lifecycle(validation.standardOutput.asText.get().trim())
+    playAppEnv = project.env.APP_DISTRIBUTION == "play"
+}
+
+def requireAppEnv = tasks.register("validateStoreScanAppEnvironment") {
+    doLast {
+        if (!hasAppEnv) {
+            throw new GradleException("Create .env from .env.example or use ENVFILE to select an environment file")
+        }
+    }
+}
+def requirePlayAppEnv = tasks.register("validateStoreScanPlayEnvironment") {
+    doLast {
+        if (!playAppEnv) {
+            throw new GradleException("Set ENVFILE to a valid production Play configuration to build an AAB")
+        }
+    }
+}
+tasks.configureEach {
+    if (name == "preBuild") {
+        dependsOn(requireAppEnv)
+    }
+    if (name == "packageReleaseBundle" || name == "bundleRelease") {
+        dependsOn(requirePlayAppEnv)
+    }
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -111,8 +170,13 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.storescanmobile"
+    buildFeatures {
+        buildConfig true
+        resValues true
+    }
     defaultConfig {
         applicationId "com.storescanmobile"
+        resValue "string", "build_config_package", "com.storescanmobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode releaseVersionCode.toInteger()

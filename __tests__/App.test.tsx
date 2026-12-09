@@ -27,7 +27,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { AppText } from '@/components/ui/AppText';
 import { showAppToast } from '@/components/feedback/AppToast';
-import { env } from '@/config/env.config';
+import * as envConfig from '@/config/env.config';
 import { getWorkspaceSetupUrl, webConfig } from '@/config/web.config';
 import { clerkAuth } from '@/features/auth/services/clerk-auth';
 import type { AuthSession } from '@/features/auth/types/auth.types';
@@ -462,6 +462,21 @@ describe('App access and navigation', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  test('shows a configuration error before Clerk or workspace access runs', async () => {
+    jest.replaceProperty(
+      envConfig,
+      'envConfigurationError',
+      'CLERK_PUBLISHABLE_KEY is missing.',
+    );
+
+    await showApp();
+
+    expect(output()).toContain('StoreScan configuration problem');
+    expect(output()).toContain('CLERK_PUBLISHABLE_KEY is missing.');
+    expect(auth.restore).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
   test('signs in, activates the single organization, checks a fresh token, and opens Overview', async () => {
     auth.start.mockImplementation(async () => {
       active = { ...session, organizationId: null };
@@ -516,7 +531,7 @@ describe('App access and navigation', () => {
       entitlements: { ...entitlements, status: 'PENDING', hasAccess: false },
     });
     const setupUrl = getWorkspaceSetupUrl({
-      ...env,
+      ...envConfig.env,
       distribution: 'internal',
       webSetupHandoffEnabled: true,
     });
@@ -2491,7 +2506,7 @@ describe('App access and navigation', () => {
   test('keeps Play setup disabled even when the handoff flag is true', async () => {
     expect(
       getWorkspaceSetupUrl({
-        ...env,
+        ...envConfig.env,
         distribution: 'play',
         webSetupHandoffEnabled: true,
       }),

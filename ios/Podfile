@@ -30,5 +30,22 @@ target 'StoreScanMobile' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+    config_target = installer.pods_project.targets.find { |pod| pod.name == 'react-native-config' }
+    config_phase = config_target&.shell_script_build_phases&.find { |phase| phase.name == '[CP-User] Config codegen' }
+    raise 'Could not find the react-native-config CocoaPods build phase' unless config_phase
+
+    config_phase.shell_script = <<~'SCRIPT' + config_phase.shell_script
+      set -e
+      if [ -e /tmp/envfile ] || [ -L /tmp/envfile ]; then
+        echo 'Remove the legacy /tmp/envfile override and select ENVFILE instead.' >&2
+        exit 1
+      fi
+      . "$SRCROOT/../.xcode.env"
+      if [ -f "$SRCROOT/../.xcode.env.local" ]; then
+        . "$SRCROOT/../.xcode.env.local"
+      fi
+      "$NODE_BINARY" --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$SRCROOT/../../scripts/app-env.mjs" check
+      exec 1>/dev/null
+    SCRIPT
   end
 end

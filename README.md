@@ -98,6 +98,8 @@ To learn more about React Native, take a look at the following resources:
 
 ## Android CI and Internal Testing
 
+Use the [native environment configuration guide](docs/CLERK_ANDROID_SETUP.md#native-build-configuration) to install the pinned configuration dependency and select `.env`, `.env.development` or `.env.production` for a native build.
+
 GitHub CI runs TypeScript, ESLint and Jest on main pushes and pull requests targeting main. The manual Android release workflow defaults to a signed AAB build and artifact verification. Selecting the Internal Testing option sends the same verified artifact through a separate protected deployment job.
 
 The owner generates the Android Bundler lockfile, configures signing and Play access, and runs release acceptance. [CI architecture](docs/CI_CD_ARCHITECTURE.md) · [Signing](docs/RELEASE_SIGNING.md) · [GitHub environments and secrets](docs/GITHUB_SECRETS_SETUP.md) · [Fastlane setup](docs/FASTLANE_SETUP.md) · [Play release procedure](docs/GOOGLE_PLAY_DEPLOYMENT.md)
