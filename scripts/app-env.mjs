@@ -108,16 +108,17 @@ function checkFile(name, expected, androidHash) {
   );
 }
 
-function writePlayInternalFile(name) {
+function writePlayFile(name, expected) {
+  const internal = expected === 'play-internal';
   const build = {
-    APP_ENV: 'development',
+    APP_ENV: internal ? 'development' : 'production',
     APP_DISTRIBUTION: 'play',
     WEB_SETUP_HANDOFF_ENABLED: 'false',
   };
   for (const key of [
     'API_BASE_URL',
     'CLERK_PUBLISHABLE_KEY',
-    'CLERK_FRONTEND_API_URL',
+    ...(internal ? ['CLERK_FRONTEND_API_URL'] : []),
     'WEB_APP_URL',
     'SETTINGS_SUPPORT_URL',
     'SETTINGS_PRIVACY_URL',
@@ -126,7 +127,7 @@ function writePlayInternalFile(name) {
     const value = process.env[key];
     if (value) build[key] = value;
   }
-  validateValues(build, 'play-internal');
+  validateValues(build, expected);
   const content = Object.entries(build)
     .map(([key, value]) => `${key}=${value}\n`)
     .join('');
@@ -136,13 +137,24 @@ function writePlayInternalFile(name) {
       mode: 0o600,
     });
   } catch {
-    fail('Could not create a new Play Internal Testing environment file.');
+    fail(
+      internal
+        ? 'Could not create a new Play Internal Testing environment file.'
+        : 'Could not create a new production environment file.',
+    );
   }
 }
 
 const [command, argument, digest] = process.argv.slice(2);
-if (command === 'write-play-internal' && argument && !digest) {
-  writePlayInternalFile(argument);
+if (
+  (command === 'write-play' || command === 'write-play-internal') &&
+  argument &&
+  !digest
+) {
+  writePlayFile(
+    argument,
+    command === 'write-play-internal' ? 'play-internal' : 'play',
+  );
 } else if (
   command === 'check' &&
   [undefined, 'internal', 'play', 'play-internal'].includes(argument) &&
@@ -157,6 +169,6 @@ if (command === 'write-play-internal' && argument && !digest) {
   checkFile(argument, undefined, digest);
 } else {
   fail(
-    'Usage: app-env.mjs check [internal|play|play-internal] or app-env.mjs write-play-internal <new-file>',
+    'Usage: app-env.mjs check [internal|play|play-internal] or app-env.mjs write-play|write-play-internal <new-file>',
   );
 }

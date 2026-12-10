@@ -32,7 +32,7 @@ If either file ever becomes tracked, `git rm --cached -- <path>` removes it from
 | --- | --- |
 | Debug certificate | Identifies a locally installed debug app and its Clerk development registration. |
 | Upload certificate | Identifies the owner-signed AAB to Google Play. CI compares the bundle signer against this SHA-256 fingerprint. |
-| Play App Signing certificate | Google Play signs distributed APKs with this key. Register this certificate's SHA-256 for the Play-installed `com.storescanmobile` app in Clerk production. |
+| Play App Signing certificate | Google Play signs distributed APKs with this key. Register this certificate's SHA-256 for the Play-installed `com.storescanmobile` app in the Clerk instance used by the selected build profile. |
 
 Use the **Upload key certificate** SHA-256 listed under Play Console **App integrity**. The following owner command can independently display the upload certificate's public fingerprint and will prompt for the keystore password.
 
@@ -40,4 +40,4 @@ Use the **Upload key certificate** SHA-256 listed under Play Console **App integ
 keytool -list -v -keystore android/app/storescan-upload.keystore -alias storescan-upload
 ```
 
-Clerk also requires the production instance and the hosted callback `clerk://com.storescanmobile.callback`. Complete these owner checks prior to installing from Play. [Clerk Android production setup](https://clerk.com/docs/guides/development/deployment/production)
+Configure the hosted callback `clerk://com.storescanmobile.callback` in the selected Clerk instance. The production build profile uses the production instance. Complete these owner checks prior to installing from Play. [Clerk Android production setup](https://clerk.com/docs/guides/development/deployment/production)

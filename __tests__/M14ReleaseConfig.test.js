@@ -166,7 +166,46 @@ test('writes only allowlisted CI values and checks the Android-parsed configurat
   }
 });
 
-test('matches the expected artifact checksum and rejects tampering or symlinks', () => {
+test('writes a production Play file only with production settings and a live Clerk key', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'storescan-production-env-fixture-'));
+  const path = join(directory, '.env.production');
+  const write = env => runAppEnv(['write-play', path], env);
+
+  try {
+    const testKey = write({
+      ...productionEnv,
+      CLERK_PUBLISHABLE_KEY: playInternalEnv.CLERK_PUBLISHABLE_KEY,
+    });
+    expect(testKey.status).toBe(1);
+    expect(testKey.stderr).toContain('must be a live Clerk publishable key');
+    expect(testKey.stderr).not.toContain(playInternalEnv.CLERK_PUBLISHABLE_KEY);
+    const tunnel = write({
+      ...productionEnv,
+      API_BASE_URL: 'https://sample.trycloudflare.com/api/v1',
+    });
+    expect(tunnel.status).toBe(1);
+
+    expect(write({
+      ...productionEnv,
+      APP_ENV: 'development',
+      APP_DISTRIBUTION: 'internal',
+      WEB_SETUP_HANDOFF_ENABLED: 'true',
+      CLERK_FRONTEND_API_URL: playInternalEnv.CLERK_FRONTEND_API_URL,
+    }).status).toBe(0);
+    const generated = readFileSync(path, 'utf8').trim().split('\n').sort().join('\n') + '\n';
+    expect(generated).toBe(assignments(productionEnv));
+    expect(write(productionEnv).status).toBe(1);
+    expect(validate('play', { ENVFILE: path }).status).toBe(0);
+    expect(validate('play-internal', { ENVFILE: path }).status).toBe(1);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['internal', 'development', 'production'],
+  ['production', 'production', 'internal'],
+])('verifies the %s artifact profile and rejects tampering or symlinks', (profile, appEnv, otherProfile) => {
   const directory = mkdtempSync(join(tmpdir(), 'storescan-release-fixture-'));
   const filename = 'storescan-android-1.0.1-internal-2.aab';
   const path = join(directory, filename);
@@ -174,12 +213,13 @@ test('matches the expected artifact checksum and rejects tampering or symlinks',
   const fixture = 'test-only placeholder bytes';
   const digest = createHash('sha256').update(fixture).digest('hex');
 
-  const verify = () =>
+  const verify = (expectedProfile = profile) =>
     spawnSync('bash', ['scripts/verify-release-artifact.sh', 'check', directory], {
       encoding: 'utf8',
       env: {
         ...process.env,
         ...releaseVersion,
+        RELEASE_BUILD_PROFILE: expectedProfile,
         RELEASE_EXPECTED_SHA256: digest,
         GITHUB_SHA: commit,
         GITHUB_RUN_ID: '42',
@@ -196,16 +236,13 @@ test('matches the expected artifact checksum and rejects tampering or symlinks',
       commit,
       runId: '42',
       distribution: 'play',
-      appEnv: 'development',
+      appEnv,
       artifact: filename,
       sha256: digest,
     }));
     expect(verify().status).toBe(0);
-    const manifest = join(directory, 'release-manifest.json');
-    const internal = readFileSync(manifest, 'utf8');
-    writeFileSync(manifest, JSON.stringify({ ...JSON.parse(internal), appEnv: 'production' }));
-    expect(verify().stderr).toContain('manifest does not match');
-    writeFileSync(manifest, internal);
+    expect(verify(otherProfile).stderr).toContain('manifest does not match');
+    expect(verify('unknown').stderr).toContain('RELEASE_BUILD_PROFILE');
     writeFileSync(path + '.sha256', `${digest}  ../${filename}\n`);
     expect(verify().stderr).toContain('checksum file');
     writeFileSync(path + '.sha256', `${digest}  ${filename}\n`);
@@ -220,20 +257,47 @@ test('matches the expected artifact checksum and rejects tampering or symlinks',
   }
 });
 
-test('build-only is the default and the deployment depends on the verified build', () => {
+test('defaults to the internal profile and uses a separate configuration for each profile', () => {
   const release = readFileSync('.github/workflows/android-release.yml', 'utf8');
-  expect(release).toMatch(/deploy_to_internal_testing:[\s\S]*?default: false/);
-  expect(release).toContain('$GITHUB_REF" != refs/heads/main');
   expect(release).toMatch(
-    /deploy:\n\s+name: Internal deployment\n\s+needs: \[validate, quality, build\][\s\S]+?inputs.deploy_to_internal_testing/,
+    /build_profile:\n\s+description: [^\n]+\n\s+required: true\n\s+default: internal\n\s+type: choice\n\s+options:\n\s+- internal\n\s+- production/,
+  );
+  expect(release).toContain('RELEASE_BUILD_PROFILE: ${{ inputs.build_profile }}');
+  const internal = release.match(/- name: Prepare and validate internal app configuration\n([\s\S]*?)\n {6}- /)?.[1];
+  const production = release.match(/- name: Prepare and validate production app configuration\n([\s\S]*?)\n {6}- /)?.[1];
+
+  expect(internal).toContain("if: inputs.build_profile == 'internal'");
+  expect(internal).toContain('API_BASE_URL: ${{ vars.INTERNAL_API_BASE_URL }}');
+  expect(internal).toContain('CLERK_PUBLISHABLE_KEY: ${{ vars.INTERNAL_CLERK_PUBLISHABLE_KEY }}');
+  expect(internal).toContain('CLERK_FRONTEND_API_URL: ${{ vars.INTERNAL_CLERK_FRONTEND_API_URL }}');
+  expect(internal).toContain('scripts/app-env.mjs write-play-internal "$ENVFILE"');
+  expect(internal).toContain('bash scripts/validate-release-config.sh play-internal');
+  expect(internal).not.toContain('vars.CLERK_PUBLISHABLE_KEY');
+
+  expect(production).toContain("if: inputs.build_profile == 'production'");
+  expect(production).toContain('API_BASE_URL: ${{ vars.API_BASE_URL }}');
+  expect(production).toContain('CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}');
+  expect(production).not.toContain('vars.INTERNAL_');
+  expect(production).toContain('scripts/app-env.mjs write-play "$ENVFILE"');
+  expect(production).toMatch(/bash scripts\/validate-release-config\.sh play\n?$/);
+});
+
+test('build-only is the default for either profile and the sole deployment target is Internal Testing', () => {
+  const release = readFileSync('.github/workflows/android-release.yml', 'utf8');
+  expect(release).toMatch(/deploy_to_internal_testing:\n\s+description: [^\n]+\n\s+required: true\n\s+default: false\n\s+type: boolean/);
+  expect(release).toContain('$GITHUB_REF" != refs/heads/main');
+  const build = release.match(/^ {2}build:\n([\s\S]*?)^ {4}runs-on:/m)?.[1];
+  const deploy = release.match(/^ {2}deploy:\n([\s\S]*?)^ {4}runs-on:/m)?.[1];
+  const manualMain = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'";
+
+  expect(build).toContain('needs: [validate, quality]');
+  expect(build).toContain('if: ${{ ' + manualMain + ' }}');
+  expect(deploy).toContain('needs: [validate, quality, build]');
+  expect(deploy?.replace(/\s+/g, ' ')).toContain(
+    'if: >- ${{ ' + manualMain + ' && inputs.deploy_to_internal_testing }}',
   );
   expect(release.match(/:app:bundleRelease/g)).toHaveLength(1);
-  expect(release).toContain('scripts/app-env.mjs write-play-internal "$ENVFILE"');
-  expect(release).toContain('bash scripts/validate-release-config.sh play-internal');
-  expect(release).toContain('vars.INTERNAL_API_BASE_URL');
-  expect(release).toContain('vars.INTERNAL_CLERK_PUBLISHABLE_KEY');
-  expect(release).toContain('vars.INTERNAL_CLERK_FRONTEND_API_URL');
-  expect(release).not.toContain('vars.CLERK_PUBLISHABLE_KEY');
+  expect(release.match(/bundle exec fastlane android \w+/g)).toEqual(['bundle exec fastlane android deploy_internal']);
   expect(readFileSync('android/fastlane/Fastfile', 'utf8').match(/^\s+track: .+,$/gm)?.map(line => line.trim())).toEqual(['track: "internal",']);
   expect(release).toContain('artifact-ids: ${{ needs.build.outputs.artifact_id }}');
   expect(release).toContain('RELEASE_EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}');

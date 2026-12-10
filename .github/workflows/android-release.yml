@@ -11,6 +11,14 @@ on:
         description: Unused Android version code
         required: true
         type: string
+      build_profile:
+        description: App configuration for the signed AAB
+        required: true
+        default: internal
+        type: choice
+        options:
+          - internal
+          - production
       deploy_to_internal_testing:
         description: Upload to Google Play Internal Testing
         required: true
@@ -31,6 +39,7 @@ concurrency:
 env:
   RELEASE_VERSION_NAME: ${{ inputs.version_name }}
   RELEASE_VERSION_CODE: ${{ inputs.version_code }}
+  RELEASE_BUILD_PROFILE: ${{ inputs.build_profile }}
 
 jobs:
   validate:
@@ -39,10 +48,14 @@ jobs:
     outputs:
       version_validated: ${{ steps.version.outcome }}
     steps:
-      - name: Require the main branch and a manual dispatch
+      - name: Require the main branch, a manual dispatch and a supported build profile
         run: |
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ]]; then
             echo 'Android releases require a manual dispatch from main.' >&2
+            exit 1
+          fi
+          if [[ "$RELEASE_BUILD_PROFILE" != internal && "$RELEASE_BUILD_PROFILE" != production ]]; then
+            echo 'Select internal or production for build_profile.' >&2
             exit 1
           fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -100,7 +113,13 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Prepare and validate Play Internal Testing configuration
+      - name: Allocate the temporary app configuration path
+        run: |
+          set -euo pipefail
+          config_dir=$(mktemp -d "$RUNNER_TEMP/storescan-config.XXXXXX")
+          printf 'ENVFILE=%s/.env.%s\n' "$config_dir" "$RELEASE_BUILD_PROFILE" >> "$GITHUB_ENV"
+      - name: Prepare and validate internal app configuration
+        if: inputs.build_profile == 'internal'
         env:
           API_BASE_URL: ${{ vars.INTERNAL_API_BASE_URL }}
           CLERK_PUBLISHABLE_KEY: ${{ vars.INTERNAL_CLERK_PUBLISHABLE_KEY }}
@@ -111,12 +130,23 @@ jobs:
           SETTINGS_TERMS_URL: ${{ vars.SETTINGS_TERMS_URL }}
         run: |
           set -euo pipefail
-          config_dir=$(mktemp -d "$RUNNER_TEMP/storescan-config.XXXXXX")
-          export ENVFILE="$config_dir/.env.play-internal"
-          printf 'ENVFILE=%s\n' "$ENVFILE" >> "$GITHUB_ENV"
           node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/app-env.mjs write-play-internal "$ENVFILE"
           bash scripts/validate-release-config.sh play-internal
-          bash scripts/validate-release-config.sh certificate
+      - name: Prepare and validate production app configuration
+        if: inputs.build_profile == 'production'
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+          WEB_APP_URL: ${{ vars.WEB_APP_URL }}
+          SETTINGS_SUPPORT_URL: ${{ vars.SETTINGS_SUPPORT_URL }}
+          SETTINGS_PRIVACY_URL: ${{ vars.SETTINGS_PRIVACY_URL }}
+          SETTINGS_TERMS_URL: ${{ vars.SETTINGS_TERMS_URL }}
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/app-env.mjs write-play "$ENVFILE"
+          bash scripts/validate-release-config.sh play
+      - name: Validate the upload certificate fingerprint
+        run: bash scripts/validate-release-config.sh certificate
       - run: npm ci
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
         with:
@@ -194,7 +224,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
-      - name: Remove temporary Play Internal Testing configuration
+      - name: Remove temporary app configuration
         if: ${{ always() && env.ENVFILE != '' }}
         run: |
           rm -f -- "$ENVFILE"

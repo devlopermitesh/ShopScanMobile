@@ -10,6 +10,20 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/validate-release-config.sh" version
 artifact_name="storescan-android-$RELEASE_VERSION_NAME-$RELEASE_VERSION_CODE.aab"
 
+case "${RELEASE_BUILD_PROFILE-internal}" in
+  internal)
+    config_mode=play-internal
+    app_env=development
+    ;;
+  production)
+    config_mode=play
+    app_env=production
+    ;;
+  *)
+    fail 'Set RELEASE_BUILD_PROFILE to internal or production.'
+    ;;
+esac
+
 case "${1:-}" in
   build)
     [[ $# == 3 ]] || fail 'Usage: verify-release-artifact.sh build <signed-aab> <output-dir>'
@@ -18,7 +32,7 @@ case "${1:-}" in
     [[ -f "$aab" && ! -L "$aab" && -s "$aab" && "$aab" == *.aab ]] ||
       fail 'The signed AAB is missing, empty or unsafe.'
     bash "$script_dir/validate-release-config.sh" certificate
-    bash "$script_dir/validate-release-config.sh" play-internal
+    bash "$script_dir/validate-release-config.sh" "$config_mode"
 
     bundletool_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
     tools=$(mktemp -d)
@@ -47,12 +61,12 @@ case "${1:-}" in
       sha256sum -- "$artifact_name" > "$artifact_name.sha256"
     )
     read -r checksum _ < "$output/$artifact_name.sha256"
-    python3 - "$output/release-manifest.json" "$artifact_name" "$checksum" <<'PYTHON'
+    python3 - "$output/release-manifest.json" "$artifact_name" "$checksum" "$app_env" <<'PYTHON'
 import json
 import os
 import sys
 
-manifest_path, artifact, checksum = sys.argv[1:]
+manifest_path, artifact, checksum, app_env = sys.argv[1:]
 manifest = {
     "packageId": "com.storescanmobile",
     "versionName": os.environ["RELEASE_VERSION_NAME"],
@@ -60,7 +74,7 @@ manifest = {
     "commit": os.environ.get("GITHUB_SHA"),
     "runId": os.environ.get("GITHUB_RUN_ID"),
     "distribution": "play",
-    "appEnv": "development",
+    "appEnv": app_env,
     "artifact": artifact,
     "sha256": checksum,
 }
@@ -74,7 +88,7 @@ PYTHON
     ;;
   check)
     [[ $# == 2 ]] || fail 'Usage: verify-release-artifact.sh check <downloaded-artifact-dir>'
-    python3 - "$2" "$artifact_name" <<'PYTHON'
+    python3 - "$2" "$artifact_name" "$app_env" <<'PYTHON'
 import hashlib
 import json
 import os
@@ -84,6 +98,7 @@ import sys
 
 root = Path(sys.argv[1])
 artifact = sys.argv[2]
+app_env = sys.argv[3]
 paths = [root / name for name in (artifact, f"{artifact}.sha256", "release-manifest.json")]
 expected = os.environ.get("RELEASE_EXPECTED_SHA256", "")
 if not re.fullmatch("[a-f0-9]{64}", expected):
@@ -104,7 +119,7 @@ if manifest != {
     "commit": os.environ.get("GITHUB_SHA"),
     "runId": os.environ.get("GITHUB_RUN_ID"),
     "distribution": "play",
-    "appEnv": "development",
+    "appEnv": app_env,
     "artifact": artifact,
     "sha256": expected,
 }:
