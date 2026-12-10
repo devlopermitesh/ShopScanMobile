@@ -5,6 +5,7 @@ export const publicEnvKeys = [
   'APP_DISTRIBUTION',
   'API_BASE_URL',
   'CLERK_PUBLISHABLE_KEY',
+  'CLERK_FRONTEND_API_URL',
   'API_TIMEOUT_MS',
   'WEB_APP_URL',
   'WEB_WORKSPACE_SETUP_PATH',
@@ -34,6 +35,23 @@ const workspaceSetupPath = '/app/billing/start';
 const defaultTimeout = 15000;
 const testKey = /^pk_test_[A-Za-z0-9+/=_-]+$/;
 const liveKey = /^pk_live_[A-Za-z0-9+/=_-]+$/;
+const base64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeClerkHost(host: string) {
+  const value = `${host}$`;
+  let encoded = '';
+  for (let index = 0; index < value.length; index += 3) {
+    const first = value.charCodeAt(index);
+    const second = value.charCodeAt(index + 1) || 0;
+    const third = value.charCodeAt(index + 2) || 0;
+    encoded += base64[first >> 2] + base64[((first & 3) << 4) | (second >> 4)];
+    if (index + 1 < value.length) {
+      encoded += base64[((second & 15) << 2) | (third >> 6)];
+    }
+    if (index + 2 < value.length) encoded += base64[third & 63];
+  }
+  return encoded;
+}
 
 export function resolveEnvConfig(build: PublicEnv) {
   const errors: string[] = [];
@@ -43,6 +61,7 @@ export function resolveEnvConfig(build: PublicEnv) {
     appEnv === 'development' || appEnv === 'staging' || appEnv === 'production';
   const production = appEnv === 'production';
   const play = build.APP_DISTRIBUTION === 'play';
+  const playInternal = play && appEnv === 'development';
 
   if (!validAppEnv) {
     errors.push('APP_ENV must be development, staging or production.');
@@ -50,8 +69,8 @@ export function resolveEnvConfig(build: PublicEnv) {
   if (!play && build.APP_DISTRIBUTION !== 'internal') {
     errors.push('APP_DISTRIBUTION must be internal or play.');
   }
-  if (play && !production) {
-    errors.push('Play builds require APP_ENV=production.');
+  if (play && !production && !playInternal) {
+    errors.push('Play builds require APP_ENV=development or production.');
   }
   if ((production || play) && build.WEB_SETUP_HANDOFF_ENABLED !== 'false') {
     errors.push(
@@ -61,7 +80,7 @@ export function resolveEnvConfig(build: PublicEnv) {
 
   const apiBaseUrl = normalizeApiBaseUrl(
     build.API_BASE_URL ?? '',
-    production || play,
+    production,
   );
   if (!apiBaseUrl) {
     errors.push(
@@ -72,15 +91,34 @@ export function resolveEnvConfig(build: PublicEnv) {
   }
 
   const clerkKey = build.CLERK_PUBLISHABLE_KEY?.trim() ?? '';
-  const keyPattern = production || play ? liveKey : testKey;
+  const keyPattern = production ? liveKey : testKey;
   if (!keyPattern.test(clerkKey)) {
     errors.push(
       clerkKey
         ? `CLERK_PUBLISHABLE_KEY must be a ${
-            production || play ? 'live' : 'test'
+            production ? 'live' : 'test'
           } Clerk publishable key.`
         : 'CLERK_PUBLISHABLE_KEY is missing.',
     );
+  }
+
+  if (playInternal) {
+    const frontend = build.CLERK_FRONTEND_API_URL?.replace(/\/$/, '') ?? '';
+    const host = /^https:\/\/([a-z0-9.-]+)$/i.exec(frontend)?.[1];
+    if (!host || !normalizeApiBaseUrl(`${frontend}/api/v1`, true)) {
+      errors.push(
+        frontend
+          ? 'CLERK_FRONTEND_API_URL must be a Clerk HTTPS origin.'
+          : 'CLERK_FRONTEND_API_URL is required for Play Internal Testing.',
+      );
+    } else if (testKey.test(clerkKey)) {
+      const expected = encodeClerkHost(host.toLowerCase());
+      const encoded = clerkKey.slice('pk_test_'.length).replace(/-/g, '+').replace(/_/g, '/');
+      const padded = expected.padEnd(Math.ceil(expected.length / 4) * 4, '=');
+      if (encoded !== expected && encoded !== padded) {
+        errors.push('CLERK_PUBLISHABLE_KEY does not match CLERK_FRONTEND_API_URL.');
+      }
+    }
   }
 
   const timeout = Number(build.API_TIMEOUT_MS || defaultTimeout);
@@ -91,7 +129,7 @@ export function resolveEnvConfig(build: PublicEnv) {
 
   const webAppUrl = (build.WEB_APP_URL ?? website).replace(/\/$/, '');
   const validWebAppUrl = Boolean(
-    normalizeApiBaseUrl(`${webAppUrl}/api/v1`, production || play),
+    normalizeApiBaseUrl(`${webAppUrl}/api/v1`, production),
   );
   if (build.WEB_APP_URL && !validWebAppUrl) {
     optionalErrors.push('WEB_APP_URL must be an approved HTTPS origin.');

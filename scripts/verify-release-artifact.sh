@@ -18,6 +18,7 @@ case "${1:-}" in
     [[ -f "$aab" && ! -L "$aab" && -s "$aab" && "$aab" == *.aab ]] ||
       fail 'The signed AAB is missing, empty or unsafe.'
     bash "$script_dir/validate-release-config.sh" certificate
+    bash "$script_dir/validate-release-config.sh" play-internal
 
     bundletool_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
     tools=$(mktemp -d)
@@ -59,6 +60,7 @@ manifest = {
     "commit": os.environ.get("GITHUB_SHA"),
     "runId": os.environ.get("GITHUB_RUN_ID"),
     "distribution": "play",
+    "appEnv": "development",
     "artifact": artifact,
     "sha256": checksum,
 }
@@ -102,6 +104,7 @@ if manifest != {
     "commit": os.environ.get("GITHUB_SHA"),
     "runId": os.environ.get("GITHUB_RUN_ID"),
     "distribution": "play",
+    "appEnv": "development",
     "artifact": artifact,
     "sha256": expected,
 }:

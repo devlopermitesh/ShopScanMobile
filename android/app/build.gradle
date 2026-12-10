@@ -48,7 +48,7 @@ def requireAppEnv = tasks.register("validateStoreScanAppEnvironment") {
 def requirePlayAppEnv = tasks.register("validateStoreScanPlayEnvironment") {
     doLast {
         if (!playAppEnv) {
-            throw new GradleException("Set ENVFILE to a valid production Play configuration to build an AAB")
+            throw new GradleException("Set ENVFILE to a validated Play configuration to build an AAB")
         }
     }
 }

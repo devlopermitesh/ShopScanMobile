@@ -100,10 +100,11 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Prepare and validate production configuration
+      - name: Prepare and validate Play Internal Testing configuration
         env:
-          API_BASE_URL: ${{ vars.API_BASE_URL }}
-          CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+          API_BASE_URL: ${{ vars.INTERNAL_API_BASE_URL }}
+          CLERK_PUBLISHABLE_KEY: ${{ vars.INTERNAL_CLERK_PUBLISHABLE_KEY }}
+          CLERK_FRONTEND_API_URL: ${{ vars.INTERNAL_CLERK_FRONTEND_API_URL }}
           WEB_APP_URL: ${{ vars.WEB_APP_URL }}
           SETTINGS_SUPPORT_URL: ${{ vars.SETTINGS_SUPPORT_URL }}
           SETTINGS_PRIVACY_URL: ${{ vars.SETTINGS_PRIVACY_URL }}
@@ -111,10 +112,10 @@ jobs:
         run: |
           set -euo pipefail
           config_dir=$(mktemp -d "$RUNNER_TEMP/storescan-config.XXXXXX")
-          export ENVFILE="$config_dir/.env.production"
+          export ENVFILE="$config_dir/.env.play-internal"
           printf 'ENVFILE=%s\n' "$ENVFILE" >> "$GITHUB_ENV"
-          node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/app-env.mjs write-play "$ENVFILE"
-          bash scripts/validate-release-config.sh play
+          node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/app-env.mjs write-play-internal "$ENVFILE"
+          bash scripts/validate-release-config.sh play-internal
           bash scripts/validate-release-config.sh certificate
       - run: npm ci
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
@@ -193,7 +194,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
-      - name: Remove temporary production configuration
+      - name: Remove temporary Play Internal Testing configuration
         if: ${{ always() && env.ENVFILE != '' }}
         run: |
           rm -f -- "$ENVFILE"

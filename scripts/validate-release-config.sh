@@ -16,8 +16,8 @@ case "${1:-}" in
     [[ "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( version_code <= 2100000000 )) ||
       fail 'Invalid version_code. Enter an unused integer between 1 and 2100000000.'
     ;;
-  play)
-    node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$(dirname -- "$0")/app-env.mjs" check play
+  play|play-internal)
+    node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$(dirname -- "$0")/app-env.mjs" check "$1"
     ;;
   certificate)
     certificate=${ANDROID_UPLOAD_CERT_SHA256:-}
@@ -30,6 +30,6 @@ case "${1:-}" in
       fail 'Configure the four android-signing secrets, including the storescan-upload alias.'
     ;;
   *)
-    fail 'Usage: validate-release-config.sh version|play|certificate|signing'
+    fail 'Usage: validate-release-config.sh version|play|play-internal|certificate|signing'
     ;;
 esac

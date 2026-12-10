@@ -1,3 +1,4 @@
+const { Buffer } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
@@ -65,6 +66,15 @@ const productionEnv = {
   API_BASE_URL: 'https://api.example.org/api/v1',
 };
 
+const clerkHost = 'storescan-fixture.clerk.accounts.dev';
+const playInternalEnv = {
+  ...productionEnv,
+  APP_ENV: 'development',
+  API_BASE_URL: 'https://dev-api.example.org/api/v1',
+  CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from(`${clerkHost}$`).toString('base64url')}`,
+  CLERK_FRONTEND_API_URL: `https://${clerkHost}`,
+};
+
 function assignments(values) {
   return Object.keys(values).sort().map(key => `${key}=${values[key]}\n`).join('');
 }
@@ -115,23 +125,42 @@ test('validates the selected Play file and blocks invalid configuration and over
 
 test('writes only allowlisted CI values and checks the Android-parsed configuration against the file', () => {
   const directory = mkdtempSync(join(tmpdir(), 'storescan-ci-env-fixture-'));
-  const path = join(directory, '.env.production');
+  const path = join(directory, '.env.play-internal');
   try {
-    const write = () => runAppEnv(['write-play', path], {
-      ...productionEnv,
+    const write = () => runAppEnv(['write-play-internal', path], {
+      ...playInternalEnv,
+      APP_ENV: 'production',
+      APP_DISTRIBUTION: 'internal',
+      WEB_SETUP_HANDOFF_ENABLED: 'true',
       ANDROID_KEY_PASSWORD: 'private-signing-password-fixture',
       CLERK_SECRET_KEY: 'sk_live_fixture',
       GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'private-service-account-fixture',
     });
-    expect(runAppEnv(['write-play', path], { ...productionEnv, CLERK_PUBLISHABLE_KEY: '' }).status).toBe(1);
-    expect(runAppEnv(['write-play', path], { ...productionEnv, WEB_APP_URL: 'https://example.org\nEXTRA=fixture' }).status).toBe(1);
+    for (const override of [
+      { API_BASE_URL: '' },
+      { CLERK_PUBLISHABLE_KEY: '' },
+      { CLERK_PUBLISHABLE_KEY: productionEnv.CLERK_PUBLISHABLE_KEY },
+      { CLERK_FRONTEND_API_URL: '' },
+      { CLERK_FRONTEND_API_URL: 'https://another.clerk.accounts.dev' },
+      { WEB_APP_URL: 'https://example.org\nEXTRA=fixture' },
+    ]) {
+      expect(runAppEnv(['write-play-internal', path], { ...playInternalEnv, ...override }).status).toBe(1);
+    }
     expect(write().status).toBe(0);
-    const generated = readFileSync(path, 'utf8');
-    expect(generated.trim().split('\n').sort().join('\n') + '\n').toBe(assignments(productionEnv));
+    const generated = readFileSync(path, 'utf8').trim().split('\n').sort().join('\n') + '\n';
+    expect(generated).toBe(assignments(playInternalEnv));
     expect(write().status).toBe(1);
-    const digest = createHash('sha256').update(assignments(productionEnv)).digest('hex');
+    const validation = validate('play-internal', { ENVFILE: path });
+    expect(validation.status).toBe(0);
+    expect(validation.stdout).toContain('development, play, test Clerk, website setup disabled');
+    expect(validation.stdout).not.toContain(playInternalEnv.CLERK_FRONTEND_API_URL);
+    expect(validation.stdout).not.toContain(playInternalEnv.CLERK_PUBLISHABLE_KEY);
+    expect(validate('play', { ENVFILE: path }).status).toBe(1);
+    const digest = createHash('sha256').update(generated).digest('hex');
     expect(runAppEnv(['check-android', path, digest]).status).toBe(0);
     expect(runAppEnv(['check-android', path, '0'.repeat(64)]).stderr).toContain('Android parsed different values');
+    writeFileSync(path, assignments(productionEnv));
+    expect(validate('play-internal', { ENVFILE: path }).stderr).toContain('APP_ENV must be development');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -167,10 +196,16 @@ test('matches the expected artifact checksum and rejects tampering or symlinks',
       commit,
       runId: '42',
       distribution: 'play',
+      appEnv: 'development',
       artifact: filename,
       sha256: digest,
     }));
     expect(verify().status).toBe(0);
+    const manifest = join(directory, 'release-manifest.json');
+    const internal = readFileSync(manifest, 'utf8');
+    writeFileSync(manifest, JSON.stringify({ ...JSON.parse(internal), appEnv: 'production' }));
+    expect(verify().stderr).toContain('manifest does not match');
+    writeFileSync(manifest, internal);
     writeFileSync(path + '.sha256', `${digest}  ../${filename}\n`);
     expect(verify().stderr).toContain('checksum file');
     writeFileSync(path + '.sha256', `${digest}  ${filename}\n`);
@@ -193,8 +228,13 @@ test('build-only is the default and the deployment depends on the verified build
     /deploy:\n\s+name: Internal deployment\n\s+needs: \[validate, quality, build\][\s\S]+?inputs.deploy_to_internal_testing/,
   );
   expect(release.match(/:app:bundleRelease/g)).toHaveLength(1);
-  expect(release).toContain('scripts/app-env.mjs write-play "$ENVFILE"');
-  expect(release).toContain('bash scripts/validate-release-config.sh play');
+  expect(release).toContain('scripts/app-env.mjs write-play-internal "$ENVFILE"');
+  expect(release).toContain('bash scripts/validate-release-config.sh play-internal');
+  expect(release).toContain('vars.INTERNAL_API_BASE_URL');
+  expect(release).toContain('vars.INTERNAL_CLERK_PUBLISHABLE_KEY');
+  expect(release).toContain('vars.INTERNAL_CLERK_FRONTEND_API_URL');
+  expect(release).not.toContain('vars.CLERK_PUBLISHABLE_KEY');
+  expect(readFileSync('android/fastlane/Fastfile', 'utf8').match(/^\s+track: .+,$/gm)?.map(line => line.trim())).toEqual(['track: "internal",']);
   expect(release).toContain('artifact-ids: ${{ needs.build.outputs.artifact_id }}');
   expect(release).toContain('RELEASE_EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}');
   expect(release).toMatch(/environment: google-play-internal[\s\S]+?secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON/);

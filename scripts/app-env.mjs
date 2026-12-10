@@ -24,8 +24,15 @@ function validateValues(build, expected) {
   }
   const { config, errors, optionalErrors } = resolveEnvConfig(build);
   const issues = [...errors, ...optionalErrors];
-  if (expected && config.distribution !== expected) {
-    issues.push(`APP_DISTRIBUTION must be ${expected} for this build.`);
+  if (expected) {
+    const distribution = expected === 'internal' ? 'internal' : 'play';
+    const appEnv = expected === 'play-internal' ? 'development' : 'production';
+    if (build.APP_DISTRIBUTION !== distribution) {
+      issues.push(`APP_DISTRIBUTION must be ${distribution} for this build.`);
+    }
+    if (distribution === 'play' && build.APP_ENV !== appEnv) {
+      issues.push(`APP_ENV must be ${appEnv} for this build.`);
+    }
   }
   if (issues.length) fail(issues.join('\n'));
   return config;
@@ -101,15 +108,16 @@ function checkFile(name, expected, androidHash) {
   );
 }
 
-function writePlayFile(name) {
+function writePlayInternalFile(name) {
   const build = {
-    APP_ENV: 'production',
+    APP_ENV: 'development',
     APP_DISTRIBUTION: 'play',
     WEB_SETUP_HANDOFF_ENABLED: 'false',
   };
   for (const key of [
     'API_BASE_URL',
     'CLERK_PUBLISHABLE_KEY',
+    'CLERK_FRONTEND_API_URL',
     'WEB_APP_URL',
     'SETTINGS_SUPPORT_URL',
     'SETTINGS_PRIVACY_URL',
@@ -118,7 +126,7 @@ function writePlayFile(name) {
     const value = process.env[key];
     if (value) build[key] = value;
   }
-  validateValues(build, 'play');
+  validateValues(build, 'play-internal');
   const content = Object.entries(build)
     .map(([key, value]) => `${key}=${value}\n`)
     .join('');
@@ -128,16 +136,16 @@ function writePlayFile(name) {
       mode: 0o600,
     });
   } catch {
-    fail('Could not create a new production environment file.');
+    fail('Could not create a new Play Internal Testing environment file.');
   }
 }
 
 const [command, argument, digest] = process.argv.slice(2);
-if (command === 'write-play' && argument && !digest) {
-  writePlayFile(argument);
+if (command === 'write-play-internal' && argument && !digest) {
+  writePlayInternalFile(argument);
 } else if (
   command === 'check' &&
-  [undefined, 'internal', 'play'].includes(argument) &&
+  [undefined, 'internal', 'play', 'play-internal'].includes(argument) &&
   !digest
 ) {
   checkFile(process.env.ENVFILE ?? '.env', argument);
@@ -149,6 +157,6 @@ if (command === 'write-play' && argument && !digest) {
   checkFile(argument, undefined, digest);
 } else {
   fail(
-    'Usage: app-env.mjs check [internal|play] or app-env.mjs write-play <new-file>',
+    'Usage: app-env.mjs check [internal|play|play-internal] or app-env.mjs write-play-internal <new-file>',
   );
 }
